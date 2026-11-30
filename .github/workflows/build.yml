@@ -6,8 +6,6 @@ on:
   pull_request:
     branches: [ main ]
     types: [opened, synchronize, reopened]
-  pull_request_target:
-    types: [closed]
   workflow_dispatch:
     inputs:
       version:
@@ -25,18 +23,18 @@ concurrency:
 
 env:
   APP: BCam
-  BUILD_COMMIT: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.merge_commit_sha || github.sha }}
+  BUILD_COMMIT: ${{ github.sha }}
 
 jobs:
   build:
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request_target' || (github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.title, '[skip ci]')))
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     env:
       N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0   # full history + tags, for the version number and release notes
 
       - uses: actions/setup-java@v6
