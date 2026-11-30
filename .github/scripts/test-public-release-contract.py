@@ -23,6 +23,24 @@ class PublicReleaseContract(unittest.TestCase):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))
 
+    def test_stable_has_one_automatic_trigger(self):
+        build = (ROOT / '.github/workflows/build.yml').read_text()
+        events = re.search(r'(?m)^on:\n((?:[ \t].*\n)+)', build).group(1)
+        self.assertEqual(
+            set(re.findall(r'(?m)^  (\w+):', events)),
+            {'push', 'pull_request', 'workflow_dispatch'},
+        )
+        self.assertRegex(events, r'(?m)^  push:\n    branches: \[\s*main\s*\]$')
+        self.assertRegex(
+            events, r'(?m)^    types: \[opened, synchronize, reopened\]$'
+        )
+        self.assertNotIn('pull_request_target', build)
+        self.assertIn(
+            "github.event_name != 'pull_request' || "
+            "github.event.pull_request.head.repo.full_name == github.repository",
+            build,
+        )
+
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]
         publishers = [t for t in workflows if '--notes-file release-notes.md' in t or 'body_path: release-notes.md' in t]
