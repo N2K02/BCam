@@ -186,7 +186,7 @@ jobs:
           make_latest: true
 
       - name: Publish signed experimental APK to source PR release
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.head_ref != 'experimental-dependabot-validation'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

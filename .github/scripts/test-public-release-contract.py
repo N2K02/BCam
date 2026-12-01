@@ -55,6 +55,11 @@ class PublicReleaseContract(unittest.TestCase):
             "github.event.pull_request.user.login != 'dependabot[bot]' && "
             "!startsWith(github.event.pull_request.head.ref, 'dependabot/')",
         )
+        self.assertIn(
+            "- name: Publish signed experimental APK to source PR release\n"
+            "        if: github.event_name == 'pull_request' && github.head_ref != 'experimental-dependabot-validation'",
+            build,
+        )
         validation = (ROOT / '.github/workflows/validate-pr.yml').read_text()
         self.assertIn('pull_request:', validation)
         self.assertIn('contents: read', validation)
