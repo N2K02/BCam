@@ -41,6 +41,29 @@ class PublicReleaseContract(unittest.TestCase):
             build,
         )
 
+    def test_dependabot_cannot_enter_signing_lane(self):
+        build = (ROOT / '.github/workflows/build.yml').read_text()
+        self.assertRegex(build, r"(?m)^permissions:\n  contents: read$")
+        self.assertRegex(build, r"(?m)^    permissions:\n      contents: write$")
+        condition = re.search(r"(?m)^    if: >-\n((?:^      .*\n)+)", build)
+        self.assertIsNotNone(condition)
+        self.assertEqual(
+            ' '.join(condition.group(1).split()),
+            "github.event_name != 'pull_request' || "
+            "github.event.pull_request.head.repo.full_name == github.repository && "
+            "github.actor != 'dependabot[bot]' && "
+            "github.event.pull_request.user.login != 'dependabot[bot]' && "
+            "!startsWith(github.event.pull_request.head.ref, 'dependabot/')",
+        )
+        validation = (ROOT / '.github/workflows/validate-pr.yml').read_text()
+        self.assertIn('pull_request:', validation)
+        self.assertIn('contents: read', validation)
+        self.assertNotIn('contents: write', validation)
+        self.assertNotIn('SIGNING_PASSPHRASE', validation)
+        self.assertNotIn('apksigner', validation)
+        for task in ('testDebugUnitTest', 'lintDebug', 'assembleDebug'):
+            self.assertIn(task, validation)
+
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]
         publishers = [t for t in workflows if '--notes-file release-notes.md' in t or 'body_path: release-notes.md' in t]
