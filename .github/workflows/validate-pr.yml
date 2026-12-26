@@ -15,6 +15,8 @@ jobs:
       N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -40,11 +42,10 @@ jobs:
           java-version: '17'
       - name: Enable hardware acceleration
         run: sudo chmod 666 /dev/kvm
-      - name: Exercise overlay preferences on Android emulator
+      - name: Record on an Android emulator, debug tests and release build
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
-          script: |
-            chmod +x gradlew
-            ./gradlew --no-daemon connectedDebugAndroidTest
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
+          script: bash .github/scripts/emulator-checks.sh

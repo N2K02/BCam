@@ -73,7 +73,9 @@ class MainActivity : Activity() {
         // Looks for a newer BCam on GitHub (at most every 12 h); shows a notification if there is one.
         AppUpdater.checkInBackgroundIfDue(this)
         if (RecordService.isRunning) {
-            if (getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+            if (RecordingStatus.state.value.phase == RecordingStatus.Phase.SAVING) {
+                Toast.makeText(this, "BCam is still saving the last video. Try again in a moment", Toast.LENGTH_SHORT).show()
+            } else if (getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
                 Toast.makeText(this, "BCam is already recording — use the notification to stop", Toast.LENGTH_SHORT).show()
             } else {
                 // Notifications are blocked, so there is no Stop button: tapping the icon stops instead.
@@ -82,7 +84,7 @@ class MainActivity : Activity() {
         } else {
             val i = Intent(this, RecordService::class.java).setAction(RecordService.ACTION_START)
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-            Toast.makeText(this, "BCam recording started", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "BCam is starting to record", Toast.LENGTH_SHORT).show()
         }
         finish()
         overridePendingTransition(0, 0)

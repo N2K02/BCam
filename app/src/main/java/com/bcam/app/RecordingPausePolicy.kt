@@ -1,17 +1,21 @@
 package com.bcam.app
 
-/**
- * Pure control-state policy shared by the overlay and notification.
- * Pending pause means the user pressed Pause before the camera was ready,
- * NOT that MediaRecorder already paused.
- */
+/** Pure policy shared by notifications, overlay, and the recorder worker. */
 internal object RecordingPausePolicy {
-    const val MIN_RECORDING_BEFORE_PAUSE_MS = 750L
+    /** Allow MediaRecorder's first frames to settle before trying to pause. */
+    const val WARMUP_MS = 750L
 
-    fun showsResume(paused: Boolean, pendingPause: Boolean): Boolean =
-        paused || pendingPause
+    /** Resume cancels a pending pause as well as resuming a paused recorder. */
+    fun showsResume(paused: Boolean, pendingPause: Boolean): Boolean = paused || pendingPause
 
-    fun pauseDelayMs(startedAtElapsedMs: Long, nowElapsedMs: Long): Long =
-        (MIN_RECORDING_BEFORE_PAUSE_MS - (nowElapsedMs - startedAtElapsedMs))
-            .coerceAtLeast(0L)
+    fun pauseDelayMs(recorderStartedAtMs: Long, nowMs: Long): Long =
+        (WARMUP_MS - (nowMs - recorderStartedAtMs)).coerceAtLeast(0L)
+
+    /**
+     * The recorder can end underneath a pause: another app takes the camera, the
+     * recorder fails, or the camera is switched. The user asked for no recording,
+     * so stay paused and wait for Resume instead of filming again on the retry.
+     */
+    fun staysPausedAfterInterruption(paused: Boolean, sessionEnding: Boolean): Boolean =
+        paused && !sessionEnding
 }

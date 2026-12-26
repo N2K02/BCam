@@ -61,9 +61,16 @@ internal object BCamSharedUpdater {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun BCamMaterialScreen(activity: ComponentActivity, startUpdates: Boolean = false, checkNow: Boolean = false) {
+internal fun BCamMaterialScreen(
+    activity: ComponentActivity,
+    startPage: BCamPage = BCamPage.SETTINGS,
+    newRequests: Int = 0,
+    checkNow: Boolean = false,
+) {
     val updateStatus by BCamSharedUpdater.controller.status.collectAsState()
-    var page by rememberSaveable { mutableStateOf(if (startUpdates) BCamPage.UPDATES else BCamPage.SETTINGS) }
+    var page by rememberSaveable { mutableStateOf(startPage) }
+    // A shortcut or the notification can ask an open screen for another page.
+    LaunchedEffect(newRequests) { if (newRequests > 0) page = startPage }
     var settings by remember { mutableStateOf(VideoSettings.load(activity)) }
     var overlayPermissionGranted by remember {
         mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.M || AndroidSettings.canDrawOverlays(activity))
@@ -105,10 +112,20 @@ internal fun BCamMaterialScreen(activity: ComponentActivity, startUpdates: Boole
             Triple(maxHeight, has60, faces.size > 1)
         }.getOrDefault(Triple(1080, false, false))
     }
-    // Settings stops recording on entry; changes take effect next time it starts.
+    // Settings stops recording on entry; each choice is saved at once and used next time it starts.
     fun save() {
         settings.save(activity)
         prefs.edit().putInt(RecordService.KEY_FACING, facing).apply()
+    }
+    fun change(updated: VideoSettings) {
+        settings = updated
+        save()
+    }
+    fun openSettings() {
+        stopActionWhenOpeningSettings(RecordService.isRunning)?.let { action ->
+            activity.startService(Intent(activity, RecordService::class.java).setAction(action))
+        }
+        page = BCamPage.SETTINGS
     }
     // The Quit action stops the recorder through its existing save/finalize path.
     fun quitBCam() {
@@ -163,7 +180,7 @@ internal fun BCamMaterialScreen(activity: ComponentActivity, startUpdates: Boole
                 )
             },
             bottomBar = {
-                NavigationBar {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                     NavigationBarItem(
                         selected = page == BCamPage.HOME,
                         onClick = { page = BCamPage.HOME },
@@ -172,7 +189,7 @@ internal fun BCamMaterialScreen(activity: ComponentActivity, startUpdates: Boole
                     )
                     NavigationBarItem(
                         selected = page.isSettingsPage,
-                        onClick = { page = BCamPage.SETTINGS },
+                        onClick = { openSettings() },
                         icon = { dev.n2k02.updater.N2K02UpdateBadgedIcon(updateStatus) { Icon(Icons.Rounded.Settings, "Settings") } },
                         label = { Text("Settings") },
                     )
@@ -196,34 +213,20 @@ internal fun BCamMaterialScreen(activity: ComponentActivity, startUpdates: Boole
                     experimentalEnabled = BCamSharedUpdater.experimental,
                     onExperimentalEnabledChange = { BCamSharedUpdater.toggle(activity, it) },
                 )
+            } else if (page == BCamPage.HOME) {
+                BCamHome(activity, settings, facing == CameraCharacteristics.LENS_FACING_FRONT,
+                    Modifier.fillMaxSize().padding(insets))
             } else {
             Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (page == BCamPage.HOME) {
-                    ListItem(
-                        headlineContent = { Text("Background recording") },
-                        supportingContent = { Text("Start the recorder explicitly; settings changes never start recording automatically.") },
-                        leadingContent = { Icon(Icons.Rounded.Videocam, null) },
-                    )
-                    Button(
-                        onClick = {
-                            activity.startActivity(android.content.Intent(activity, MainActivity::class.java))
-                            activity.finish()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.size(8.dp))
-                        Text("Start or manage recording")
-                    }
-                } else if (page == BCamPage.SETTINGS) {
+                if (page == BCamPage.SETTINGS) {
                     Text("Configure your camera", style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 12.dp))
                     listOf(
                         Triple(BCamPage.RECORDING, "Camera, resolution, frame rate and quality", Icons.Rounded.Videocam),
-                        Triple(BCamPage.AUDIO_FILES, "Sound, file segments and auto-stop", Icons.Rounded.Settings),
+                        Triple(BCamPage.AUDIO_FILES, "Sound, file length and auto-stop", Icons.Rounded.AudioFile),
                     ).forEach { (destination, subtitle, icon) ->
                         ListItem(headlineContent = { Text(destination.title) },
                             supportingContent = { Text(subtitle) },
@@ -237,8 +240,7 @@ internal fun BCamMaterialScreen(activity: ComponentActivity, startUpdates: Boole
                             else "Enabled by default. Drag to move; Close hides controls without stopping video.") },
                         leadingContent = { Icon(Icons.Rounded.Layers, null) },
                         trailingContent = { Switch(checked = settings.overlayEnabled, onCheckedChange = { enabled ->
-                            settings = settings.copy(overlayEnabled = enabled)
-                            settings.save(activity)
+                            change(settings.copy(overlayEnabled = enabled))
                             if (enabled && !overlayPermissionGranted) requestOverlayPermission()
                         }) },
                     )
@@ -263,32 +265,39 @@ internal fun BCamMaterialScreen(activity: ComponentActivity, startUpdates: Boole
                     if (caps.third) ChoiceRow("Camera", if (facing == CameraCharacteristics.LENS_FACING_FRONT) "Front camera" else "Back camera",
                         listOf("Back camera", "Front camera")) {
                         facing = if (it == "Front camera") CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
+                        save()
                     }
                     ChoiceRow("Resolution", VideoSettings.resolutionLabel(settings.resolution),
                         VideoSettings.RESOLUTIONS.filter { it <= caps.first || it == settings.resolution }.map(VideoSettings::resolutionLabel)) { chosen ->
-                        settings = settings.copy(resolution = VideoSettings.RESOLUTIONS.first { VideoSettings.resolutionLabel(it) == chosen })
+                        change(settings.copy(resolution = VideoSettings.RESOLUTIONS.first { VideoSettings.resolutionLabel(it) == chosen }))
                     }
                     ChoiceRow("Frame rate", "${settings.fps} fps",
                         VideoSettings.FPS_OPTIONS.filter { it != 60 || caps.second || settings.fps == 60 }.map { "$it fps" }) {
-                        settings = settings.copy(fps = it.substringBefore(" ").toInt())
+                        change(settings.copy(fps = it.substringBefore(" ").toInt()))
                     }
                     ChoiceRow("Quality", listOf("Low", "Standard", "High")[settings.quality], listOf("Low", "Standard", "High")) {
-                        settings = settings.copy(quality = listOf("Low", "Standard", "High").indexOf(it))
+                        change(settings.copy(quality = listOf("Low", "Standard", "High").indexOf(it)))
                     }
                     ChoiceRow("Codec", if (settings.preferHevc) "H.265 (HEVC)" else "H.264 (AVC)", listOf("H.265 (HEVC)", "H.264 (AVC)")) {
-                        settings = settings.copy(preferHevc = it.startsWith("H.265"))
+                        change(settings.copy(preferHevc = it.startsWith("H.265")))
                     }
+                    }
+                    if (page == BCamPage.RECORDING) {
+                    SwitchRow("Automatic quality", "Records lighter video when the phone is hot, the battery is low or space is short, instead of stopping.",
+                        settings.automaticQuality) { change(settings.copy(automaticQuality = it)) }
+                    SwitchRow("Recognise videos", "Notes what is in each video, like a person or a dog, so you can find it. Done on this phone; nothing is sent.",
+                        settings.recognizeVideos) { change(settings.copy(recognizeVideos = it)) }
                     }
                     if (page == BCamPage.AUDIO_FILES) {
                     ChoiceRow("Sound", if (settings.audio) "On" else "Off", listOf("On", "Off")) {
-                        settings = settings.copy(audio = it == "On")
+                        change(settings.copy(audio = it == "On"))
                     }
                     ChoiceRow("New file every", "${settings.segmentMinutes} min", VideoSettings.SEGMENTS.map { "$it min" }) {
-                        settings = settings.copy(segmentMinutes = it.substringBefore(" ").toInt())
+                        change(settings.copy(segmentMinutes = it.substringBefore(" ").toInt()))
                     }
                     ChoiceRow("Auto-stop after", if (settings.autoStopMinutes == 0) "Unlimited" else "${settings.autoStopMinutes} min",
                         (VideoSettings.AUTO_STOP_OPTIONS + settings.autoStopMinutes).distinct().map { if (it == 0) "Unlimited" else "$it min" }) {
-                        settings = settings.copy(autoStopMinutes = if (it == "Unlimited") 0 else it.substringBefore(" ").toInt())
+                        change(settings.copy(autoStopMinutes = if (it == "Unlimited") 0 else it.substringBefore(" ").toInt()))
                     }
                     Text("The limit applies to the whole session, including pauses and file changes.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -296,9 +305,11 @@ internal fun BCamMaterialScreen(activity: ComponentActivity, startUpdates: Boole
                     Text("Estimated ${String.format(Locale.US, "%.0f", mb)} MB per ${settings.segmentMinutes}-minute file",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = { resetDialog = true }, modifier = Modifier.weight(1f)) { Text("Reset") }
-                        Button(onClick = { save(); activity.finish() }, modifier = Modifier.weight(1.5f)) { Text("Save changes") }
+                    Text("Changes are saved as you make them and used from the next recording.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                    OutlinedButton(onClick = { resetDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Reset recording settings")
                     }
                 }
             }
@@ -306,11 +317,21 @@ internal fun BCamMaterialScreen(activity: ComponentActivity, startUpdates: Boole
         }
         if (resetDialog) AlertDialog(onDismissRequest = { resetDialog = false },
             title = { Text("Reset video settings?") },
-            text = { Text("Restore the default recording settings?") },
-            confirmButton = { TextButton(onClick = { settings = VideoSettings(); resetDialog = false }) { Text("Reset") } },
+            text = { Text("Picture, sound and file settings go back to their defaults.") },
+            confirmButton = { TextButton(onClick = { change(VideoSettings(overlayEnabled = settings.overlayEnabled)); resetDialog = false }) { Text("Reset") } },
             dismissButton = { TextButton(onClick = { resetDialog = false }) { Text("Cancel") } })
     }
     LaunchedEffect(checkNow) { if (checkNow) BCamSharedUpdater.controller.check(manual = true) }
+}
+
+@Composable
+private fun SwitchRow(label: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth().clickable { onChange(!checked) }) {
+        ListItem(headlineContent = { Text(label) }, supportingContent = { Text(detail) },
+            trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer))
+    }
 }
 
 @Composable

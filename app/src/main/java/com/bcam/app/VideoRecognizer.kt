@@ -1,0 +1,167 @@
+package com.bcam.app
+
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.os.Build
+import android.os.Process
+import android.os.SystemClock
+import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.tensorflow.lite.Interpreter
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.Executors
+
+/**
+ * Recognises everyday things in a picture. EfficientDet-Lite0 (Apache-2.0) is part of the app and
+ * runs on the phone's processor, so no picture is ever sent anywhere and it works without internet.
+ */
+internal class VideoRecognizer(context: Context) : AutoCloseable {
+    private val interpreter = Interpreter(
+        context.assets.open(MODEL).use { it.readBytes() }.let { bytes ->
+            ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).apply { put(bytes); rewind() }
+        }, Interpreter.Options().setNumThreads(2))
+    private val input = ByteBuffer.allocateDirect(SIDE * SIDE * 3).order(ByteOrder.nativeOrder())
+    private val pixels = IntArray(SIDE * SIDE)
+
+    /** What is in [picture], and how bright it is. */
+    fun look(picture: Bitmap): Pair<List<Seen>, Int> {
+        val small = Bitmap.createScaledBitmap(picture, SIDE, SIDE, true)
+        small.getPixels(pixels, 0, SIDE, 0, 0, SIDE, SIDE)
+        if (small !== picture) small.recycle()
+        input.rewind()
+        pixels.forEach { p ->
+            input.put((p shr 16).toByte())
+            input.put((p shr 8).toByte())
+            input.put(p.toByte())
+        }
+        input.rewind()
+        val places = Array(1) { Array(RESULTS) { FloatArray(4) } }
+        val kinds = Array(1) { FloatArray(RESULTS) }
+        val certainty = Array(1) { FloatArray(RESULTS) }
+        val count = FloatArray(1)
+        interpreter.runForMultipleInputsOutputs(arrayOf<Any>(input), mapOf(0 to places, 1 to kinds, 2 to certainty, 3 to count))
+        val seen = (0 until count[0].toInt().coerceIn(0, RESULTS)).mapNotNull { i ->
+            NAMES.getOrNull(kinds[0][i].toInt())?.takeIf(String::isNotEmpty)?.let { Seen(it, certainty[0][i]) }
+        }
+        return seen to VideoTagPolicy.brightness(pixels)
+    }
+
+    /** Looks at a few moments of the video. Null when it can't be opened. */
+    fun look(context: Context, video: RecordedVideo): VideoTags? {
+        val source = MediaMetadataRetriever()
+        try {
+            if (video.file != null) source.setDataSource(video.file.absolutePath) else source.setDataSource(context, video.uri)
+            val duration = source.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null
+            val results = VideoTagPolicy.moments(duration).mapNotNull { at ->
+                val option = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                val picture = if (Build.VERSION.SDK_INT >= 27) source.getScaledFrameAtTime(at * 1000, option, 640, 640)
+                    else source.getFrameAtTime(at * 1000, option)
+                picture?.let { look(it).also { _ -> picture.recycle() } }
+            }
+            if (results.isEmpty()) return null
+            return VideoTagPolicy.tags(results.map { it.first }, results.map { it.second })
+        } catch (error: Exception) {
+            Log.w(TAG, "A video could not be looked at", error)
+            return null
+        } finally {
+            runCatching { source.release() }
+        }
+    }
+
+    override fun close() = interpreter.close()
+
+    companion object {
+        private const val TAG = "BCam"
+        private const val MODEL = "what_is_in_it.tflite"
+        private const val SIDE = 320
+        private const val RESULTS = 25
+        /** The 90 kinds the model knows, in its own order; empty where it has no name for one. */
+        internal val NAMES = ("person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,fire hydrant,,stop sign," +
+            "parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,bear,zebra,giraffe,,backpack,umbrella,,,handbag,tie,suitcase," +
+            "frisbee,skis,snowboard,ball,kite,baseball bat,baseball glove,skateboard,surfboard,tennis racket,bottle,,wine glass,cup," +
+            "fork,knife,spoon,bowl,banana,apple,sandwich,orange,broccoli,carrot,hot dog,pizza,donut,cake,chair,couch,potted plant,bed,," +
+            "dining table,,,toilet,,tv,laptop,mouse,remote,keyboard,cell phone,microwave,oven,toaster,sink,refrigerator,,book,clock," +
+            "vase,scissors,teddy bear,hair drier,toothbrush").split(',')
+    }
+}
+
+/** Tags by file name, kept only for videos that still exist. */
+internal object VideoTagStore {
+    /** Goes up when new tags are saved, so an open Home shows them. */
+    val revision = MutableStateFlow(0)
+    private fun prefs(context: Context) = context.getSharedPreferences("video_tags", Context.MODE_PRIVATE)
+
+    fun all(context: Context): Map<String, VideoTags> =
+        prefs(context).all.mapNotNull { (name, value) -> (value as? String)?.let(VideoTags::decode)?.let { name to it } }.toMap()
+
+    fun put(context: Context, name: String, tags: VideoTags) {
+        prefs(context).edit().putString(name, tags.encode()).apply()
+        revision.value++
+    }
+
+    fun keepOnly(context: Context, names: Set<String>) {
+        val gone = prefs(context).all.keys - names
+        if (gone.isNotEmpty()) prefs(context).edit().apply { gone.forEach { remove(it) } }.apply()
+    }
+}
+
+/** Looks at new videos once the camera is off and the battery isn't low. */
+class VideoTagService : JobService() {
+    private val worker = Executors.newSingleThreadExecutor { Thread(it, "video-tags") }
+    @Volatile private var stopped = false
+
+    override fun onStartJob(params: JobParameters): Boolean {
+        stopped = false
+        worker.execute {
+            // Background priority: the phone's small cores are plenty for this.
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            val later = runCatching { work(this) { stopped || RecordService.isRunning } }
+                .onFailure { Log.w("BCam", "Videos could not be looked at", it) }.getOrDefault(false)
+            if (!stopped) jobFinished(params, later)
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters): Boolean { stopped = true; return true }
+
+    override fun onDestroy() { stopped = true; worker.shutdown(); super.onDestroy() }
+
+    companion object {
+        private const val JOB_ID = 51
+
+        /** True when it had to stop before every video was done. */
+        internal fun work(context: Context, stop: () -> Boolean): Boolean {
+            val videos = RecordingLibrary.recent(context)
+            VideoTagStore.keepOnly(context, videos.mapTo(HashSet()) { it.name })
+            val known = VideoTagStore.all(context).keys
+            val fresh = videos.filter { it.name !in known }
+            if (fresh.isEmpty()) return false
+            if (stop()) return true
+            VideoRecognizer(context).use { recognizer ->
+                fresh.forEach { video ->
+                    if (stop()) return true
+                    val began = SystemClock.elapsedRealtime()
+                    val tags = recognizer.look(context, video) ?: VideoTags(emptyList(), dark = false)
+                    VideoTagStore.put(context, video.name, tags)
+                    Log.i("BCam", "Looked at a video in ${SystemClock.elapsedRealtime() - began} ms: ${tags.things.size} things, dark ${tags.dark}")
+                }
+            }
+            return false
+        }
+
+        fun schedule(context: Context) {
+            if (!VideoSettings.load(context).recognizeVideos) return
+            val jobs = context.getSystemService(JobScheduler::class.java)
+            if (jobs.getPendingJob(JOB_ID) != null) return
+            jobs.schedule(JobInfo.Builder(JOB_ID, ComponentName(context, VideoTagService::class.java))
+                .setRequiresBatteryNotLow(true).build())
+        }
+    }
+}

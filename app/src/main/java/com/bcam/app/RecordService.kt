@@ -23,6 +23,7 @@ import android.hardware.camera2.CaptureRequest
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
@@ -77,13 +78,13 @@ class RecordService : Service() {
         private const val CHANNEL = "recording"
         private const val NOTIF_ID = 1
         private const val RETRY_MS = 3000L
-        /** Stop (and keep the video) when less than this much storage is left. */
-        private const val MIN_FREE_BYTES = 300_000_000L
-        /** Stop (and keep the video) at this battery level unless the phone is charging. */
-        private const val MIN_BATTERY_PERCENT = 5
-        private const val SAFETY_CHECK_MS = 30_000L
         private const val PREFS = VideoSettings.PREFS
         const val KEY_FACING = "facing"
+
+        /** Bytes Android would let BCam write right now. */
+        fun freeBytes(context: Context): Long = runCatching {
+            context.getSystemService(StorageManager::class.java).getAllocatableBytes(StorageManager.UUID_DEFAULT)
+        }.getOrElse { runCatching { android.os.StatFs(context.filesDir.path).availableBytes }.getOrDefault(Long.MAX_VALUE) }
 
         @Volatile
         var isRunning = false
@@ -144,17 +145,23 @@ class RecordService : Service() {
     @Volatile private var deviceDegrees = 0
     private var orientationListener: OrientationEventListener? = null
     private var token = 0           // bumped to invalidate stale async callbacks
-    private var stopped = false
+    @Volatile private var stopped = false
+    /** Newest start request; stopping with it can't cancel a recording asked for meanwhile. */
+    private var lastStartId = 0
     private var part = 0
     private var savedParts = 0
     private var partStartElapsed = 0L
     private var partStartWall = 0L
     private var usingHevc = false
     private var settings = VideoSettings()
+    private var quality = AutoQualityPolicy.Level.CHOSEN
     private var activeSize: Size? = null
     private var activeFps = 30
     private var status = "Starting…"
     private var paused = false
+    /** Paused by the user, but the file was already closed: Resume opens a new one. */
+    private var waitingForResume = false
+    private var bitsPerSecond = 0L
     /** Owned by the camera handler thread. */
     private var pauseWhenReady = false
     private var pauseError: String? = null
@@ -185,8 +192,10 @@ class RecordService : Service() {
     private val safetyCheck = object : Runnable {
         override fun run() {
             if (stopped || stopIfSessionExpired()) return
-            lowResourceReason()?.let { reason -> stopForSafety(reason); return }
-            h.postDelayed(this, SAFETY_CHECK_MS)
+            val state = phoneState()
+            stopReason(state)?.let { reason -> stopForSafety(reason); return }
+            easeOff(state)
+            h.postDelayed(this, RecordingSafetyPolicy.CHECK_MS)
         }
     }
 
@@ -208,10 +217,11 @@ class RecordService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (intent?.action) {
             ACTION_START -> {
                 if (isRunning) return START_NOT_STICKY
-                if (!goForeground()) { stopSelf(); return START_NOT_STICKY }
+                if (!goForeground()) { stopSelf(startId); return START_NOT_STICKY }
                 val limit = RecordingSessionLimit(SystemClock.elapsedRealtime(), settings.autoStopMinutes)
                 isRunning = true
                 AppLog.add("CAMERA", "RECORDING_REQUESTED")
@@ -220,21 +230,29 @@ class RecordService : Service() {
                 startOrientationListener()
                 h.post {
                     stopped = false
+                    part = 0
+                    savedParts = 0
+                    waitingForResume = false
+                    status = "Starting…"
+                    bitsPerSecond = settings.expectedBitsPerSecond()
+                    publishStatus()
                     sessionLimit = limit
                     autoStop.run()
                     if (stopped) return@post
-                    val reason = lowResourceReason()
-                    if (reason != null) { stopForSafety(reason); return@post }
+                    val state = phoneState()
+                    stopReason(state)?.let { reason -> stopForSafety(reason); return@post }
+                    quality = AutoQualityPolicy.Level.CHOSEN
+                    easeOff(state)
                     startPart()
-                    h.postDelayed(safetyCheck, SAFETY_CHECK_MS)
+                    h.postDelayed(safetyCheck, RecordingSafetyPolicy.CHECK_MS)
                 }
             }
             ACTION_DISCARD_CURRENT -> {
-                if (!isRunning) { stopSelf(); return START_NOT_STICKY }
+                if (!isRunning) { stopSelf(startId); return START_NOT_STICKY }
                 h.post { shutdown(userStopped = true, discardCurrent = true) }
             }
             ACTION_STOP -> {
-                if (!isRunning) { stopSelf(); return START_NOT_STICKY }
+                if (!isRunning) { stopSelf(startId); return START_NOT_STICKY }
                 h.post { shutdown(userStopped = true) }
             }
             ACTION_SWITCH -> if (isRunning) h.post { switchCamera() }
@@ -244,8 +262,8 @@ class RecordService : Service() {
             }
             ACTION_PAUSE -> if (isRunning) h.post { requestPause() }
             ACTION_RESUME -> if (isRunning) h.post { requestResume() }
-            ACTION_APPLY_SETTINGS -> if (isRunning) h.post { applySettings() } else stopSelf()
-            else -> if (!isRunning) stopSelf()
+            ACTION_APPLY_SETTINGS -> if (isRunning) h.post { applySettings() } else stopSelf(startId)
+            else -> if (!isRunning) stopSelf(startId)
         }
         return START_NOT_STICKY
     }
@@ -260,6 +278,7 @@ class RecordService : Service() {
         isRecordingActive = false
         isPaused = false
         isPausePending = false
+        RecordingStatus.publish(RecordingStatus.Snapshot())
         super.onDestroy()
     }
 
@@ -320,17 +339,20 @@ class RecordService : Service() {
         val resumeAction = RecordingPausePolicy.showsResume(paused, pauseWhenReady)
         val title = when {
             recording && paused -> "❚❚ Paused · $camName camera · Part $part"
+            waitingForResume -> "❚❚ Paused · $camName camera"
             recording -> "● REC · $camName camera · Part $part"
             else -> "BCam · $status"
         }
         val codec = if (usingHevc) "H.265" else "H.264"
         val res = activeSize?.let { "${minOf(it.width, it.height)}p$activeFps · " } ?: ""
         val mute = if (withAudio) "" else " · no sound"
+        val lighter = if (quality == AutoQualityPolicy.Level.CHOSEN) "" else " · lighter to keep going"
         val text = when {
             pauseWhenReady -> "Pause queued · waiting for the camera to be ready"
             recording && paused -> "Tap Resume to continue in the same file"
+            waitingForResume -> "The video so far is saved. Tap Resume to continue in a new file"
             recording && pauseError != null -> pauseError!!
-            recording -> "$res$codec$mute · new file about every ${settings.segmentMinutes} min"
+            recording -> "$res$codec$mute$lighter · new file about every ${settings.segmentMinutes} min"
             else -> "$status · $camName camera"
         }
 
@@ -374,7 +396,21 @@ class RecordService : Service() {
             nm.notify(NOTIF_ID, buildNotification())
             // Refresh the existing overlay only on a recording-state change.
             sendBroadcast(Intent(OverlayControlService.ACTION_STATUS_CHANGED).setPackage(packageName))
+            publishStatus()
         }
+    }
+
+    /** Home and the quick tile follow this; call it on the worker after a state change. */
+    private fun publishStatus() {
+        val phase = RecordingStatus.phase(isRunning, stopped, recStarted, paused)
+        val base = partStartWall + pausedTotalMs
+        val before = RecordingStatus.state.value.phase
+        RecordingStatus.publish(RecordingStatus.Snapshot(
+            phase = phase, part = part, timerBaseWall = base,
+            frozenMs = if (recStarted && paused) (pausedAt - base).coerceAtLeast(0L) else 0L,
+            detail = if (phase == RecordingStatus.Phase.PREPARING) status else "",
+        ))
+        if (before != phase) RecordingTileService.refresh(this)
     }
 
     @SuppressLint("WakelockTimeout")
@@ -459,6 +495,13 @@ class RecordService : Service() {
 
     private fun startPart() {
         if (stopped || recorder != null || stopIfSessionExpired()) return
+        if (waitingForResume) {
+            // Still paused by the user: let go of the camera and wait for Resume.
+            closeCamera()
+            status = "Paused"
+            updateNotification()
+            return
+        }
         val id = pickCamera() ?: return fail("No camera found")
         val cam = camera
         if (cam == null || cameraId != id) {
@@ -570,7 +613,7 @@ class RecordService : Service() {
             r.setOrientationHint(cfg.orientation)
             // Parts are cut by size, sized to about the chosen length: Android can only switch to
             // the next file without stopping the camera when a size limit is reached.
-            val bitsPerSecond = bitrate.toLong() + if (audio) VideoSettings.AUDIO_BITRATE else 0
+            bitsPerSecond = bitrate.toLong() + if (audio) VideoSettings.AUDIO_BITRATE else 0
             val segmentBytes = (bitsPerSecond / 8 * settings.segmentMinutes * 60).coerceIn(50_000_000L, MAX_FILE_BYTES)
             r.setMaxFileSize(segmentBytes)
             r.setOnInfoListener { mr, what, _ ->
@@ -629,16 +672,20 @@ class RecordService : Service() {
         val r = recorder
         val s = session
         val o = out
-        recorder = null; session = null; out = null
+        val next = nextOut
+        recorder = null; session = null; out = null; nextOut = null
+        val holdPause = RecordingPausePolicy.staysPausedAfterInterruption(paused, stopped)
         var keep = false
+        var stopFailed = false
         if (r != null) {
             if (recStarted) {
                 keep = try {
                     r.stop(); true
                 } catch (e: RuntimeException) {
                     // stop() throws if almost nothing was recorded, or if the recorder
-                    // already stopped itself at the 30-min limit (file is fine then).
-                    SystemClock.elapsedRealtime() - partStartElapsed > 2000
+                    // already stopped itself (the file may be fine then): check it below.
+                    stopFailed = true
+                    false
                 }
             }
             runCatching { s?.stopRepeating() }
@@ -648,17 +695,38 @@ class RecordService : Service() {
         } else {
             runCatching { s?.close() }
         }
+        if (stopFailed) keep = isPlayable(o)
         if (keep && !discard) savedParts++
         o?.finish(keep && !discard)
-        // A next file that was set up but never started is empty.
-        nextOut?.finish(keep = false)
-        nextOut = null
+        // A next file that was set up but never started is empty. If the recorder had just
+        // moved on to it, it holds the newest seconds and is kept.
+        if (next != null) {
+            val keepNext = !discard && isPlayable(next)
+            if (keepNext) savedParts++
+            next.finish(keepNext)
+        }
         recStarted = false
         isRecordingActive = false
-        paused = false
-        isPaused = false
+        paused = holdPause
+        isPaused = holdPause
+        waitingForResume = holdPause
         pausedTotalMs = 0L
         repeating = null
+    }
+
+    /** True when a closed file holds a video that can be played. */
+    private fun isPlayable(o: Output?): Boolean {
+        if (o == null) return false
+        val retriever = MediaMetadataRetriever()
+        return try {
+            if (o.pfd != null) retriever.setDataSource(o.pfd.fileDescriptor)
+            else retriever.setDataSource(o.file!!.absolutePath)
+            (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) > 0L
+        } catch (e: Exception) {
+            false
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     /** The current file is nearly full: give the recorder the next one so it can switch seamlessly. */
@@ -692,20 +760,41 @@ class RecordService : Service() {
         updateNotification()
     }
 
-    /** Why recording must stop now (storage or battery nearly gone), or null when it can go on. */
-    private fun lowResourceReason(): String? {
-        val free = runCatching {
-            getSystemService(StorageManager::class.java).getAllocatableBytes(StorageManager.UUID_DEFAULT)
-        }.getOrElse { runCatching { android.os.StatFs(filesDir.path).availableBytes }.getOrDefault(Long.MAX_VALUE) }
-        if (free < MIN_FREE_BYTES) return "storage is almost full"
+    private class PhoneState(val freeBytes: Long, val batteryPercent: Int?, val plugged: Boolean, val thermal: Int)
+
+    private fun phoneState(): PhoneState {
+        val free = freeBytes(this)
         val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        if (battery != null) {
-            val level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-            val scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-            val plugged = battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-            if (level >= 0 && scale > 0 && !plugged && level * 100 / scale <= MIN_BATTERY_PERCENT) return "the battery is almost empty"
-        }
-        return null
+        val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 0
+        return PhoneState(
+            freeBytes = free,
+            batteryPercent = if (level >= 0 && scale > 0) level * 100 / scale else null,
+            plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0,
+            thermal = if (Build.VERSION.SDK_INT >= 29)
+                getSystemService(PowerManager::class.java).currentThermalStatus else 0,
+        )
+    }
+
+    /** Why recording must stop now (storage or battery nearly gone, too hot), or null when it can go on. */
+    private fun stopReason(state: PhoneState): String? = RecordingSafetyPolicy.stopReason(
+        freeBytes = state.freeBytes, bitsPerSecond = bitsPerSecond, batteryPercent = state.batteryPercent,
+        plugged = state.plugged, thermalStatus = state.thermal,
+    )
+
+    /** Go on with lighter video when the phone struggles. A running file is saved and a new one begun. */
+    private fun easeOff(state: PhoneState) {
+        val chosen = VideoSettings.load(this)
+        if (!chosen.automaticQuality || paused || waitingForResume) return
+        val wanted = AutoQualityPolicy.level(state.thermal, state.batteryPercent, state.plugged,
+            RecordingSafetyPolicy.remainingMs(state.freeBytes, bitsPerSecond))
+        val lighter = AutoQualityPolicy.next(chosen, quality, wanted)
+        if (wanted > quality) quality = wanted
+        if (lighter == null) return
+        Log.i(TAG, "Recording lighter video from here: $wanted")
+        settings = lighter
+        bitsPerSecond = settings.expectedBitsPerSecond()
+        if (recStarted) rollover()
     }
 
     private fun stopForSafety(reason: String) {
@@ -760,6 +849,13 @@ class RecordService : Service() {
             isPausePending = false
             pauseError = null
             updateNotification()
+        } else if (waitingForResume) {
+            waitingForResume = false
+            paused = false
+            isPaused = false
+            status = "Starting…"
+            updateNotification()
+            startPart()
         } else if (paused) {
             togglePause()
         }
@@ -820,7 +916,7 @@ class RecordService : Service() {
     /** Settings changed from the dialog: save the current part and continue with the new settings. */
     private fun applySettings() {
         if (stopped) return
-        settings = VideoSettings.load(this)
+        settings = AutoQualityPolicy.apply(VideoSettings.load(this), quality)
         h.removeCallbacks(retry)
         finishPart()
         // Camera chosen in Settings: the two cameras record at different angles and sizes,
@@ -905,6 +1001,7 @@ class RecordService : Service() {
 
     private fun retryLater(msg: String) {
         if (stopped || stopIfSessionExpired()) return
+        if (waitingForResume) { startPart(); return }
         AppLog.add("CAMERA", "CAPTURE_RETRY_SCHEDULED")
         status = msg
         updateNotification()
@@ -931,6 +1028,7 @@ class RecordService : Service() {
         h.removeCallbacksAndMessages(null)
         pauseWhenReady = false
         isPausePending = false
+        publishStatus()
         finishPart(discard = discardCurrent)
         closeCamera()
         val saved = savedParts
@@ -942,7 +1040,10 @@ class RecordService : Service() {
             stopOrientationListener()
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            RecordingStatus.publish(RecordingStatus.Snapshot())
+            RecordingTileService.refresh(this)
+            if (saved > 0) runCatching { VideoTagService.schedule(this) }
+            stopSelf(lastStartId)
             if (autoStopped) {
                 val message = when (saved) {
                     0 -> "BCam reached the recording limit. No video was saved."

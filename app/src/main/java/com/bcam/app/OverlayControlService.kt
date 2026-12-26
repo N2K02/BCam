@@ -1,13 +1,12 @@
 package com.bcam.app
 
-import android.animation.ObjectAnimator
-import android.animation.ValueAnimator
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -18,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -44,7 +44,20 @@ class OverlayControlService : Service() {
     private var statusDot: RecordingStatusDot? = null
     private var pauseButton: ImageButton? = null
     private var stopButton: ImageButton? = null
-    private var blink: ObjectAnimator? = null
+    private var layout: WindowManager.LayoutParams? = null
+    private var blinking = false
+    /** Two steps a second instead of an animation, which would redraw the screen all recording long. */
+    private val blink = object : Runnable {
+        private var dim = false
+        override fun run() {
+            if (!blinking) return
+            if (getSystemService(PowerManager::class.java).isInteractive) {
+                dim = !dim
+                statusDot?.alpha = if (dim) 0.3f else 1f
+            }
+            handler.postDelayed(this, 650L)
+        }
+    }
     private var stopping = false
 
     // Notification state transitions wake the overlay immediately; the slow watchdog
@@ -76,8 +89,9 @@ class OverlayControlService : Service() {
             when {
                 stopping -> renderSaving()
                 RecordService.isPausePending -> renderPauseQueued()
-                !RecordService.isRecordingActive -> renderPreparing()
+                // Stays paused when the camera was lost during a pause.
                 RecordService.isPaused -> renderPaused()
+                !RecordService.isRecordingActive -> renderPreparing()
                 else -> renderRecording()
             }
             handler.postDelayed(this, 15_000L)
@@ -229,11 +243,13 @@ class OverlayControlService : Service() {
         }
 
         root = panel
+        layout = params
         statusDot = dot
         pauseButton = pause
         stopButton = stop
         runCatching { windows.addView(panel, params) }.onFailure {
             root = null
+            layout = null
             statusDot = null
             pauseButton = null
             stopButton = null
@@ -241,20 +257,28 @@ class OverlayControlService : Service() {
         }
     }
 
+    /** Turning the phone changes the screen size: keep the controls reachable. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val panel = root ?: return
+        val params = layout ?: return
+        val (width, height) = screenSize()
+        val position = OverlayDragPosition.clamp(
+            positions.getInt("x", params.x), positions.getInt("y", params.y),
+            width, height, panel.width, panel.height)
+        params.x = position.x
+        params.y = position.y
+        runCatching { windows.updateViewLayout(panel, params) }
+    }
+
     private fun renderRecording() {
         statusDot?.apply {
             setStatusColor(Color.RED)
             contentDescription = "Recording. Drag controls"
         }
-        if (blink?.isRunning != true) {
-            statusDot?.let { dot ->
-                blink = ObjectAnimator.ofFloat(dot, View.ALPHA, 1f, 0.25f).apply {
-                    duration = 650L
-                    repeatCount = ValueAnimator.INFINITE
-                    repeatMode = ValueAnimator.REVERSE
-                    start()
-                }
-            }
+        if (!blinking) {
+            blinking = true
+            handler.postDelayed(blink, 650L)
         }
         pauseButton?.apply {
             setImageResource(android.R.drawable.ic_media_pause)
@@ -322,8 +346,8 @@ class OverlayControlService : Service() {
     }
 
     private fun stopBlinking() {
-        blink?.cancel()
-        blink = null
+        blinking = false
+        handler.removeCallbacks(blink)
         statusDot?.alpha = 1f
     }
 
@@ -343,6 +367,7 @@ class OverlayControlService : Service() {
         stopBlinking()
         root?.let { runCatching { windows.removeView(it) } }
         root = null
+        layout = null
         statusDot = null
         pauseButton = null
         stopButton = null

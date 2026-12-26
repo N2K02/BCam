@@ -21,7 +21,16 @@ android {
         // One decimal place: 1.0, 1.1 … 1.9, 2.0. versionCode 1.4 -> 14 (always goes up).
         versionName = appVersion + ((findProperty("appVersionSuffix") as String?) ?: "")
         versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: appVersionCode
+        ndk {
+            // Real phones only; emulator checks add theirs.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            if (providers.gradleProperty("emulatorAbi").isPresent) abiFilters += "x86_64"
+        }
     }
+    // Compressed in the APK, so an update downloads about half as much.
+    packaging { jniLibs { useLegacyPackaging = true } }
+    // The model is read straight from the APK.
+    androidResources { noCompress += "tflite" }
 
 
     buildTypes {
@@ -45,12 +54,14 @@ android {
 
  // Experimental only: private libraries are absent from production builds.
 dependencies {
-    implementation("dev.n2k02:theme:0.1.15")
-    implementation("dev.n2k02:updater:0.1.39")
+    implementation("dev.n2k02:theme:0.1.18")
+    implementation("dev.n2k02:updater:0.1.45")
     implementation("androidx.compose.material3:material3:1.6.0-alpha01")
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    // Runs the bundled recognition model on the phone (Apache-2.0). Nothing is sent anywhere.
+    implementation("com.google.ai.edge.litert:litert:1.4.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")

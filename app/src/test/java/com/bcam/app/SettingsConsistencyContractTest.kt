@@ -10,7 +10,7 @@ class SettingsConsistencyContractTest {
         val relative = "app/src/main/java/com/bcam/app/BCamComposeUi.kt"
         val source = listOf(File(relative), File("../$relative"))
             .firstOrNull { it.isFile }?.readText() ?: error("Missing $relative")
-        val menu = source.substringAfter("else if (page == BCamPage.SETTINGS) {", "")
+        val menu = source.substringAfter("if (page == BCamPage.SETTINGS) {", "")
         assertTrue("Settings menu section must exist", menu.isNotBlank())
         assertTrue("Settings must have mRadio-style section heading", menu.contains("Configure your camera"))
         assertTrue("Settings should have aligned ListItems", menu.contains("headlineContent = { Text(destination.title) }"))

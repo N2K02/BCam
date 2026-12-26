@@ -23,6 +23,10 @@ data class VideoSettings(
     val autoStopMinutes: Int = 15,
     /** Display floating recording controls over other apps when permission is granted. */
     val overlayEnabled: Boolean = true,
+    /** Lower the picture settings by itself when the phone is hot, nearly empty or nearly full. */
+    val automaticQuality: Boolean = true,
+    /** Recognise what is in finished videos, on the phone. */
+    val recognizeVideos: Boolean = true,
 ) {
     val segmentMs: Int get() = segmentMinutes * 60 * 1000
 
@@ -37,13 +41,12 @@ data class VideoSettings(
         (width.toLong() * height * fps * bitsPerPixel(hevc)).toLong()
             .coerceIn(1_000_000L, MAX_BITRATE.toLong()).toInt()
 
+    /** Video plus sound for a 16:9 picture at [resolution]; the camera may use a smaller size. */
+    fun expectedBitsPerSecond(hevc: Boolean = preferHevc): Long =
+        videoBitrate(resolution * 16 / 9, resolution, fps, hevc).toLong() + if (audio) AUDIO_BITRATE else 0
+
     /** Rough file size of one part in bytes, assuming a 16:9 picture at [resolution]. */
-    fun estimatedPartBytes(hevc: Boolean): Long {
-        val h = resolution
-        val w = h * 16 / 9
-        val bps = videoBitrate(w, h, fps, hevc).toLong() + if (audio) AUDIO_BITRATE else 0
-        return bps / 8 * segmentMinutes * 60
-    }
+    fun estimatedPartBytes(hevc: Boolean): Long = expectedBitsPerSecond(hevc) / 8 * segmentMinutes * 60
 
     fun save(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -55,6 +58,8 @@ data class VideoSettings(
             .putInt(K_SEGMENT, segmentMinutes)
             .putInt(K_AUTO_STOP, autoStopMinutes)
             .putBoolean(K_OVERLAY, overlayEnabled)
+            .putBoolean(K_AUTO_QUALITY, automaticQuality)
+            .putBoolean(K_RECOGNIZE, recognizeVideos)
             .apply()
     }
 
@@ -70,6 +75,8 @@ data class VideoSettings(
         private const val K_SEGMENT = "segment_minutes"
         private const val K_AUTO_STOP = "auto_stop_minutes"
         private const val K_OVERLAY = "show_overlay"
+        private const val K_AUTO_QUALITY = "automatic_quality"
+        private const val K_RECOGNIZE = "recognize_videos"
 
         val RESOLUTIONS = listOf(720, 1080, 2160)
         val FPS_OPTIONS = listOf(24, 30, 60)
@@ -90,6 +97,8 @@ data class VideoSettings(
                 segmentMinutes = p.getInt(K_SEGMENT, d.segmentMinutes).takeIf { it in SEGMENTS } ?: d.segmentMinutes,
                 autoStopMinutes = p.getInt(K_AUTO_STOP, d.autoStopMinutes).takeIf { it in 0..1440 } ?: d.autoStopMinutes,
                 overlayEnabled = p.getBoolean(K_OVERLAY, d.overlayEnabled),
+                automaticQuality = p.getBoolean(K_AUTO_QUALITY, d.automaticQuality),
+                recognizeVideos = p.getBoolean(K_RECOGNIZE, d.recognizeVideos),
             )
         }
     }
