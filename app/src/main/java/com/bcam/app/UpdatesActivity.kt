@@ -9,7 +9,7 @@ class UpdatesActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         BCamSharedUpdater.initialize(this)
-        setContent { BCamMaterialScreen(this, startUpdates = true,
+        setContent { BCamMaterialScreen(this, startPage = BCamPage.UPDATES,
             checkNow = intent.getBooleanExtra(SettingsActivity.EXTRA_CHECK_UPDATES, false)) }
     }
     override fun onResume() {

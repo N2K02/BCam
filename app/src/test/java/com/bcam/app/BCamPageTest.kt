@@ -48,6 +48,14 @@ class BCamPageTest {
         assertNotEquals(RecordService.ACTION_DISCARD_CURRENT, stopActionWhenOpeningSettings(true))
     }
 
+    @Test fun outsideRequestsOpenTheRightPageAndOnlySettingsStopsRecording() {
+        assertEquals(BCamPage.SETTINGS, startPage(openHome = false, checkUpdates = false))
+        assertEquals(BCamPage.HOME, startPage(openHome = true, checkUpdates = false))
+        assertEquals(BCamPage.UPDATES, startPage(openHome = true, checkUpdates = true))
+        assertFalse(BCamPage.HOME.stopsRecording)
+        assertTrue(BCamPage.SETTINGS.stopsRecording)
+    }
+
     @Test fun openingSettingsDoesNotStartAServiceWhenIdle() {
         assertNull(stopActionWhenOpeningSettings(false))
     }

@@ -37,13 +37,12 @@ data class VideoSettings(
         (width.toLong() * height * fps * bitsPerPixel(hevc)).toLong()
             .coerceIn(1_000_000L, MAX_BITRATE.toLong()).toInt()
 
+    /** Video plus sound for a 16:9 picture at [resolution]; the camera may use a smaller size. */
+    fun expectedBitsPerSecond(hevc: Boolean = preferHevc): Long =
+        videoBitrate(resolution * 16 / 9, resolution, fps, hevc).toLong() + if (audio) AUDIO_BITRATE else 0
+
     /** Rough file size of one part in bytes, assuming a 16:9 picture at [resolution]. */
-    fun estimatedPartBytes(hevc: Boolean): Long {
-        val h = resolution
-        val w = h * 16 / 9
-        val bps = videoBitrate(w, h, fps, hevc).toLong() + if (audio) AUDIO_BITRATE else 0
-        return bps / 8 * segmentMinutes * 60
-    }
+    fun estimatedPartBytes(hevc: Boolean): Long = expectedBitsPerSecond(hevc) / 8 * segmentMinutes * 60
 
     fun save(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()

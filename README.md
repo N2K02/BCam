@@ -15,13 +15,16 @@ Background video recorder for Android. No screen, no preview — tap the icon an
 | Tap the **BCam** icon | Recording starts in the background (screen closes immediately) |
 | Notification → **❚❚ Pause / ▶ Resume** | Pauses recording and continues later in the same video file |
 | Notification → **■ Stop** | Stops and saves the current video |
-| Notification → **⚙ Settings** (or tap the notification) | Stops and saves the recording, then opens video settings, **Camera: back / front**, the Updates card and **Exit BCam** |
+| Notification → **⚙ Settings** (or tap the notification) | Stops and saves the recording, then opens video settings, **Camera: back / front**, updates and **Quit** in the bottom menu |
+| Long-press the icon → **Videos** | Opens Home: recorder status with Pause, Resume and Stop, space left, and your latest videos to play, share or delete. A running recording keeps going |
+| **Quick Settings tile** | Add the BCam tile to start recording from anywhere, and tap it again to stop and save |
 | Every **30 minutes** (adjustable) | The current file is saved and a new one starts automatically, until you press Stop |
 
 ## Video settings
 
 - **Camera**: back or front. When switching cameras from the recording controls, the video so far is saved and recording continues with the other camera in a new file (the two cameras record at different angles and sizes, so they can't share one file).
-- **Exit BCam** (bottom of Settings): stops and saves the recording and closes BCam.
+- **Quit** (bottom menu): stops and saves the recording and closes BCam.
+- Every choice is saved as you make it.
 
 Tap **⚙ Settings** in the recording notification (or the notification itself) to choose:
 
@@ -43,7 +46,8 @@ Auto-stop ends the whole recording session and saves the current video. The time
 - **Quality (default):** up to 1080p at 30 fps, ~5 Mbps → roughly **1.1 GB per 30-minute part** (H.265). Change it in ⚙ Settings.
 - **Where:** `Movies/BCam` (visible in Gallery) on Android 10+. On Android 8–9: `Android/data/com.bcam.app/files/Movies/BCam`.
 - Files are named `BCam_YYYYMMDD_HHMMSS_back.mp4` / `_front.mp4`.
-- If another app takes the camera, BCam waits and resumes automatically.
+- If another app takes the camera, BCam waits and resumes automatically. If you had paused, it stays paused until you tap Resume.
+- BCam stops and saves by itself when storage or battery is almost empty or the phone is dangerously hot.
 - If you block BCam's notifications, tapping the icon again stops recording.
 
 Video orientation assumes the phone is held upright (portrait).
