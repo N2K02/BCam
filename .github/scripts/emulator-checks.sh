@@ -17,13 +17,15 @@ alive() {
 }
 
 chmod +x gradlew
-./gradlew --no-daemon connectedDebugAndroidTest assembleRelease || {
+./gradlew --no-daemon connectedDebugAndroidTest assembleRelease -PemulatorAbi=true || {
   adb logcat -d | grep -E "BCam|AndroidRuntime|TestRunner|MediaRecorder|CameraService" | tail -120 || true
   exit 1
 }
 
 BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
-"$BT/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android \
+keytool -genkeypair -keystore "$RUNNER_TEMP/check.jks" -storepass checkcheck -alias check -keyalg RSA \
+  -dname CN=check -validity 30
+"$BT/apksigner" sign --ks "$RUNNER_TEMP/check.jks" --ks-pass pass:checkcheck \
   --out "$RUNNER_TEMP/release-check.apk" app/build/outputs/apk/release/app-release-unsigned.apk
 adb root >/dev/null; sleep 3; adb wait-for-device
 adb uninstall "$PKG" >/dev/null 2>&1 || true
@@ -41,6 +43,13 @@ adb shell am startservice -n "$PKG/.RecordService" -a com.bcam.app.STOP
 sleep 6; alive "Saving"
 size=$(adb shell "stat -c %s /sdcard/Movies/BCam/*.mp4" | tr -d '\r' | sort -n | tail -1)
 [ "${size:-0}" -gt 10000 ] || fail "The release build saved no video (size ${size:-none})"
+adb shell am start -W -n "$PKG/.SettingsActivity" -a com.bcam.app.OPEN_HOME
+adb shell cmd jobscheduler run -f "$PKG" 51 || true
+for _ in $(seq 30); do adb logcat -d -s BCam | grep -q "Looked at a video" && break; sleep 1; done
+LOOK=$(adb logcat -d -s BCam | grep -o "Looked at a video.*" | tail -1)
+[ -n "$LOOK" ] || fail "The release build did not look at the video it recorded"
+alive "Recognising the video"
+echo "::notice title=Video recognition::$LOOK"
 adb shell am start -W -n "$PKG/.SettingsActivity"
 sleep 4; alive "Settings"
 adb shell am start -W -n "$PKG/.UpdatesActivity"

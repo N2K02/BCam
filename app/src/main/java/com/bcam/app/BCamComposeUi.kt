@@ -282,6 +282,12 @@ internal fun BCamMaterialScreen(
                         change(settings.copy(preferHevc = it.startsWith("H.265")))
                     }
                     }
+                    if (page == BCamPage.RECORDING) {
+                    SwitchRow("Automatic quality", "Records lighter video when the phone is hot, the battery is low or space is short, instead of stopping.",
+                        settings.automaticQuality) { change(settings.copy(automaticQuality = it)) }
+                    SwitchRow("Recognise videos", "Notes what is in each video, like a person or a dog, so you can find it. Done on this phone; nothing is sent.",
+                        settings.recognizeVideos) { change(settings.copy(recognizeVideos = it)) }
+                    }
                     if (page == BCamPage.AUDIO_FILES) {
                     ChoiceRow("Sound", if (settings.audio) "On" else "Off", listOf("On", "Off")) {
                         change(settings.copy(audio = it == "On"))
@@ -316,6 +322,16 @@ internal fun BCamMaterialScreen(
             dismissButton = { TextButton(onClick = { resetDialog = false }) { Text("Cancel") } })
     }
     LaunchedEffect(checkNow) { if (checkNow) BCamSharedUpdater.controller.check(manual = true) }
+}
+
+@Composable
+private fun SwitchRow(label: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth().clickable { onChange(!checked) }) {
+        ListItem(headlineContent = { Text(label) }, supportingContent = { Text(detail) },
+            trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer))
+    }
 }
 
 @Composable

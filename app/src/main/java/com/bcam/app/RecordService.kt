@@ -154,6 +154,7 @@ class RecordService : Service() {
     private var partStartWall = 0L
     private var usingHevc = false
     private var settings = VideoSettings()
+    private var quality = AutoQualityPolicy.Level.CHOSEN
     private var activeSize: Size? = null
     private var activeFps = 30
     private var status = "Starting…"
@@ -191,7 +192,9 @@ class RecordService : Service() {
     private val safetyCheck = object : Runnable {
         override fun run() {
             if (stopped || stopIfSessionExpired()) return
-            lowResourceReason()?.let { reason -> stopForSafety(reason); return }
+            val state = phoneState()
+            stopReason(state)?.let { reason -> stopForSafety(reason); return }
+            easeOff(state)
             h.postDelayed(this, RecordingSafetyPolicy.CHECK_MS)
         }
     }
@@ -236,8 +239,10 @@ class RecordService : Service() {
                     sessionLimit = limit
                     autoStop.run()
                     if (stopped) return@post
-                    val reason = lowResourceReason()
-                    if (reason != null) { stopForSafety(reason); return@post }
+                    val state = phoneState()
+                    stopReason(state)?.let { reason -> stopForSafety(reason); return@post }
+                    quality = AutoQualityPolicy.Level.CHOSEN
+                    easeOff(state)
                     startPart()
                     h.postDelayed(safetyCheck, RecordingSafetyPolicy.CHECK_MS)
                 }
@@ -341,12 +346,13 @@ class RecordService : Service() {
         val codec = if (usingHevc) "H.265" else "H.264"
         val res = activeSize?.let { "${minOf(it.width, it.height)}p$activeFps · " } ?: ""
         val mute = if (withAudio) "" else " · no sound"
+        val lighter = if (quality == AutoQualityPolicy.Level.CHOSEN) "" else " · lighter to keep going"
         val text = when {
             pauseWhenReady -> "Pause queued · waiting for the camera to be ready"
             recording && paused -> "Tap Resume to continue in the same file"
             waitingForResume -> "The video so far is saved. Tap Resume to continue in a new file"
             recording && pauseError != null -> pauseError!!
-            recording -> "$res$codec$mute · new file about every ${settings.segmentMinutes} min"
+            recording -> "$res$codec$mute$lighter · new file about every ${settings.segmentMinutes} min"
             else -> "$status · $camName camera"
         }
 
@@ -754,20 +760,41 @@ class RecordService : Service() {
         updateNotification()
     }
 
-    /** Why recording must stop now (storage or battery nearly gone), or null when it can go on. */
-    private fun lowResourceReason(): String? {
+    private class PhoneState(val freeBytes: Long, val batteryPercent: Int?, val plugged: Boolean, val thermal: Int)
+
+    private fun phoneState(): PhoneState {
         val free = freeBytes(this)
         val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 0
-        return RecordingSafetyPolicy.stopReason(
+        return PhoneState(
             freeBytes = free,
-            bitsPerSecond = bitsPerSecond,
             batteryPercent = if (level >= 0 && scale > 0) level * 100 / scale else null,
             plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0,
-            thermalStatus = if (Build.VERSION.SDK_INT >= 29)
+            thermal = if (Build.VERSION.SDK_INT >= 29)
                 getSystemService(PowerManager::class.java).currentThermalStatus else 0,
         )
+    }
+
+    /** Why recording must stop now (storage or battery nearly gone, too hot), or null when it can go on. */
+    private fun stopReason(state: PhoneState): String? = RecordingSafetyPolicy.stopReason(
+        freeBytes = state.freeBytes, bitsPerSecond = bitsPerSecond, batteryPercent = state.batteryPercent,
+        plugged = state.plugged, thermalStatus = state.thermal,
+    )
+
+    /** Go on with lighter video when the phone struggles. A running file is saved and a new one begun. */
+    private fun easeOff(state: PhoneState) {
+        val chosen = VideoSettings.load(this)
+        if (!chosen.automaticQuality || paused || waitingForResume) return
+        val wanted = AutoQualityPolicy.level(state.thermal, state.batteryPercent, state.plugged,
+            RecordingSafetyPolicy.remainingMs(state.freeBytes, bitsPerSecond))
+        val lighter = AutoQualityPolicy.next(chosen, quality, wanted)
+        if (wanted > quality) quality = wanted
+        if (lighter == null) return
+        Log.i(TAG, "Recording lighter video from here: $wanted")
+        settings = lighter
+        bitsPerSecond = settings.expectedBitsPerSecond()
+        if (recStarted) rollover()
     }
 
     private fun stopForSafety(reason: String) {
@@ -889,7 +916,7 @@ class RecordService : Service() {
     /** Settings changed from the dialog: save the current part and continue with the new settings. */
     private fun applySettings() {
         if (stopped) return
-        settings = VideoSettings.load(this)
+        settings = AutoQualityPolicy.apply(VideoSettings.load(this), quality)
         h.removeCallbacks(retry)
         finishPart()
         // Camera chosen in Settings: the two cameras record at different angles and sizes,
@@ -1015,6 +1042,7 @@ class RecordService : Service() {
             stopForeground(STOP_FOREGROUND_REMOVE)
             RecordingStatus.publish(RecordingStatus.Snapshot())
             RecordingTileService.refresh(this)
+            if (saved > 0) runCatching { VideoTagService.schedule(this) }
             stopSelf(lastStartId)
             if (autoStopped) {
                 val message = when (saved) {

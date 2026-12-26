@@ -8,6 +8,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -42,6 +44,9 @@ internal fun BCamHome(activity: ComponentActivity, settings: VideoSettings, fron
     var videos by remember { mutableStateOf<List<RecordedVideo>?>(null) }
     var remainingMs by remember { mutableStateOf<Long?>(null) }
     var toDelete by remember { mutableStateOf<RecordedVideo?>(null) }
+    val tagRevision by VideoTagStore.revision.collectAsState()
+    var tags by remember { mutableStateOf<Map<String, VideoTags>>(emptyMap()) }
+    var filter by remember { mutableStateOf<String?>(null) }
     DisposableEffect(activity) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) resumed++ }
         activity.lifecycle.addObserver(observer)
@@ -55,6 +60,13 @@ internal fun BCamHome(activity: ComponentActivity, settings: VideoSettings, fron
     }
     // A finished file appears when a part ends or the recorder stops.
     LaunchedEffect(resumed, status.phase, status.part) { reload() }
+    LaunchedEffect(videos, tagRevision, settings.recognizeVideos) {
+        tags = if (!settings.recognizeVideos) emptyMap() else withContext(Dispatchers.IO) {
+            // Videos from before this existed, or that a restart left out.
+            if (!status.active) runCatching { VideoTagService.schedule(activity) }
+            VideoTagStore.all(activity)
+        }
+    }
 
     fun command(action: String) {
         activity.startService(Intent(activity, RecordService::class.java).setAction(action))
@@ -76,6 +88,8 @@ internal fun BCamHome(activity: ComponentActivity, settings: VideoSettings, fron
             )
         }
         val list = videos
+        val filters = VideoTags.filters(list.orEmpty().mapNotNull { tags[it.name] })
+        val chosen = filter?.takeIf { it in filters }
         item(key = "heading") {
             Text("Latest videos", style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -87,8 +101,17 @@ internal fun BCamHome(activity: ComponentActivity, settings: VideoSettings, fron
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
-        items(list.orEmpty(), key = { it.uri.toString() }) { video ->
-            VideoRow(video,
+        if (filters.isNotEmpty()) item(key = "filters") {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                filters.forEach { name ->
+                    FilterChip(selected = chosen == name, onClick = { filter = if (chosen == name) null else name },
+                        label = { Text(name.replaceFirstChar(Char::uppercaseChar)) })
+                }
+            }
+        }
+        items(list.orEmpty().filter { chosen == null || tags[it.name]?.matches(chosen) == true }, key = { it.uri.toString() }) { video ->
+            VideoRow(video, tags[video.name]?.label,
                 onOpen = {
                     runCatching { activity.startActivity(RecordingLibrary.viewIntent(video)) }.onFailure {
                         Toast.makeText(activity, "No app can play this video", Toast.LENGTH_LONG).show()
@@ -197,7 +220,7 @@ private fun RecorderCard(
 }
 
 @Composable
-private fun VideoRow(video: RecordedVideo, onOpen: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit) {
+private fun VideoRow(video: RecordedVideo, contents: String?, onOpen: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var menu by remember { mutableStateOf(false) }
     val thumbnail by produceState<ImageBitmap?>(null, video.uri) {
@@ -213,7 +236,7 @@ private fun VideoRow(video: RecordedVideo, onOpen: () -> Unit, onShare: () -> Un
                 DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
-        supportingContent = { Text(details) },
+        supportingContent = { Text(listOfNotNull(contents, details).joinToString("\n")) },
         leadingContent = {
             Box(Modifier.size(width = 80.dp, height = 48.dp).clip(MaterialTheme.shapes.medium)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {

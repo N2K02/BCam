@@ -3,6 +3,7 @@ package com.bcam.app
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -98,5 +99,32 @@ class RecordingInstrumentedTest {
 
         startFromIcon()
         assertEquals("A new session counts its files from 1", 1, RecordingStatus.state.value.part)
+    }
+
+    @Test fun recognisesACatOnThePhoneItself() {
+        val cat = instrumentation.context.assets.open("cat.jpg").use(BitmapFactory::decodeStream)
+        VideoRecognizer(context).use { recognizer ->
+            recognizer.look(cat)
+            val began = SystemClock.elapsedRealtime()
+            val (seen, brightness) = recognizer.look(cat)
+            android.util.Log.i("BCam", "One picture took ${SystemClock.elapsedRealtime() - began} ms")
+            assertEquals("cat", seen.maxBy { it.certainty }.name)
+            assertTrue("brightness $brightness", brightness in 60..200)
+        }
+    }
+
+    @Test fun finishedVideoGetsLookedAtOnce() {
+        openHome()
+        startFromIcon()
+        SystemClock.sleep(3_000)
+        command(RecordService.ACTION_STOP)
+        waitFor(Phase.IDLE)
+        val name = RecordingLibrary.recent(context).single().name
+        assertEquals(false, VideoTagService.work(context) { false })
+        assertTrue(name in VideoTagStore.all(context))
+        // Tags leave with their video.
+        RecordingLibrary.delete(context, RecordingLibrary.recent(context).single())
+        VideoTagService.work(context) { false }
+        assertTrue(VideoTagStore.all(context).isEmpty())
     }
 }

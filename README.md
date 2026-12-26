@@ -47,7 +47,9 @@ Auto-stop ends the whole recording session and saves the current video. The time
 - **Where:** `Movies/BCam` (visible in Gallery) on Android 10+. On Android 8–9: `Android/data/com.bcam.app/files/Movies/BCam`.
 - Files are named `BCam_YYYYMMDD_HHMMSS_back.mp4` / `_front.mp4`.
 - If another app takes the camera, BCam waits and resumes automatically. If you had paused, it stays paused until you tap Resume.
+- **Automatic quality:** when the phone gets hot, the battery is at 15% or less, or space is short, BCam goes on with lighter video in a new file instead of stopping. It never goes above the settings you chose, and you can switch it off in ⚙ Settings → Recording.
 - BCam stops and saves by itself when storage or battery is almost empty or the phone is dangerously hot.
+- **What's in it:** once a recording ends, BCam looks at a few moments of the video and notes what it recognises (a person, a dog, a car…) or that it is very dark, so you can filter the list on Home. This runs on the phone with a small model inside the app, works without internet, and sends nothing anywhere. It never deletes a video. Switch it off with **Recognise videos**.
 - If you block BCam's notifications, tapping the icon again stops recording.
 
 Video orientation assumes the phone is held upright (portrait).
@@ -74,6 +76,10 @@ Releases are signed with a private key that is kept encrypted in `signing/keys.t
 ## Build
 
 Every push to `main` builds the APK with GitHub Actions and publishes it as a release named "BCam <version>" (1.0, 1.1, 1.2 …, one decimal place) with release notes listing the changes since the previous release. To jump to a new number (e.g. 2.0), run the workflow by hand from the Actions tab and type the version. Locally: `./gradlew assembleRelease` (shrunk APK) (JDK 17 + Android SDK).
+
+## Third-party parts
+
+Video recognition uses [LiteRT](https://github.com/google-ai-edge/LiteRT) and the EfficientDet-Lite0 model by Google, both under the Apache License 2.0.
 
 ## License
 
