@@ -92,3 +92,6 @@ internal object RecordingLibrary {
         "Share video",
     )
 }
+
+/** A provider of its own, so it never clashes with one a library brings along. */
+class VideoFileProvider : FileProvider()

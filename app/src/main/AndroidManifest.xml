@@ -63,7 +63,7 @@
 
         <!-- Opens and shares BCam's own videos on Android 8 and 9 (read-only grants, not exported) -->
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name=".VideoFileProvider"
             android:authorities="${applicationId}.videos"
             android:exported="false"
             android:grantUriPermissions="true">
