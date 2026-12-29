@@ -2,38 +2,49 @@ name: Delete merged PR branches
 on:
   pull_request_target:
     types: [closed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Report only
+        type: boolean
+        default: false
+  schedule:
+    - cron: '13 6 * * *'
 permissions:
-  contents: read
+  contents: write
+  pull-requests: read
+  actions: read
+concurrency:
+  group: merged-branch-cleanup
+  cancel-in-progress: false
 jobs:
-  delete-merged-branch:
-    if: github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository
+  prune:
+    if: github.event_name != 'pull_request_target' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     steps:
-      - name: Delete merged branch if safe
-        uses: actions/github-script@v9
+      - uses: actions/github-script@v9
         with:
           script: |
-            const pr = context.payload.pull_request;
-            const {owner, repo} = context.repo;
-            const branch = pr.head.ref;
-            if (!branch || branch === 'main' || branch === context.payload.repository.default_branch) return;
-            const {data: protectedBranch} = await github.rest.repos.getBranch({owner, repo, branch});
-            if (protectedBranch.protected) {
-              core.info('Preserving protected branch: ' + branch);
-              return;
-            }
-            const {data: openPRs} = await github.rest.pulls.list({owner, repo, state: 'open', head: owner + ':' + branch, per_page: 100});
-            if (openPRs.length) {
-              core.info('Preserving branch with open PRs: ' + branch);
-              return;
-            }
-            try {
-              core.info('Preserving merged branch: ' + branch);
-              core.info('Automatic branch deletion disabled.');
-            } catch (error) {
-              if (error.status === 404 || error.status === 422) {
-                core.info('Branch already deleted or protected: ' + branch);
-              } else {
-                throw error;
-              }
+            const {owner,repo}=context.repo;
+            const dry=context.payload.inputs?.dry_run==='true'||context.payload.inputs?.dry_run===true;
+            const {data:repository}=await github.rest.repos.get({owner,repo});
+            const base=repository.default_branch;
+            const keep=new Set([base,'main','master','experimental','main-adb','main-shizuku','experimental-adb','experimental-shizuku']);
+            const open=await github.paginate(github.rest.pulls.list,{owner,repo,state:'open',per_page:100});
+            for(const p of open){keep.add(p.head.ref);keep.add(p.base.ref);}
+            const runs=await github.paginate(github.rest.actions.listWorkflowRunsForRepo,{owner,repo,per_page:100});
+            for(const r of runs)if(r.status!=='completed')keep.add(r.head_branch);
+            const branches=await github.paginate(github.rest.repos.listBranches,{owner,repo,per_page:100});
+            for(const b of branches){
+              if(keep.has(b.name)||b.protected)continue;
+              try{
+                const {data:c}=await github.rest.repos.compareCommitsWithBasehead({owner,repo,basehead:base+'...'+b.commit.sha});
+                if(c.ahead_by!==0)continue;
+                const {data:fresh}=await github.rest.repos.getBranch({owner,repo,branch:b.name});
+                if(fresh.protected||fresh.commit.sha!==b.commit.sha)continue;
+                const prs=await github.paginate(github.rest.pulls.list,{owner,repo,state:'open',per_page:100});
+                if(prs.some(p=>p.head.ref===b.name||p.base.ref===b.name))continue;
+                if(!dry)await github.rest.git.deleteRef({owner,repo,ref:'heads/'+b.name});
+                core.info((dry?'Would delete ':'Deleted ')+b.name);
+              }catch(e){if(![404,409,422].includes(e.status))throw e;core.warning(b.name+' skipped: '+e.status);}
             }
