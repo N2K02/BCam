@@ -142,7 +142,13 @@ def quit_app(pkg, out, services=(), jobs=(), point=None, wake_check=False):
         current = focus()
         return bool(current) and current != pkg and not any(
             service(pkg, name) for name in services) and not any(job(pkg, name) for name in jobs)
-    wait(stopped, "Quit did not leave app and stop owned resources", 45)
+    try:
+        wait(stopped, "Quit did not leave app and stop owned resources", 45)
+    except AssertionError:
+        screenshot(out, "quit-failure")
+        print("Quit failure: focused package =", focus(), "running services =",
+              [name for name in services if service(pkg, name)], flush=True)
+        raise
     if wake_check:
         assert "KEEP_SCREEN_ON" not in shell("dumpsys window windows"), "test left screen-on flag"
     for _ in range(10):

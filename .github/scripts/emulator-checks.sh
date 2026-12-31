@@ -59,9 +59,13 @@ adb shell am start -W -n "$PKG/.UpdatesActivity"
 sleep 4; alive "Updates"
 echo "Release build recorded $size bytes and every screen opened."
 
-# Exercise the UI Quit while the actual release recorder is running, not am force-stop.
+# Exercise the UI Quit with two app tasks and an actual release recorder running.
+# Settings has a separate task affinity from Updates; both must go away.
+before_count=$(adb shell "ls /sdcard/Movies/BCam/*.mp4" | wc -l)
 adb shell am start -W -n "$PKG/.MainActivity"
 sleep 10; alive "Second recording"
 adb shell am start -W -n "$PKG/.SettingsActivity" -a com.bcam.app.OPEN_HOME
 sleep 3
 python3 .github/scripts/reliability.py quit "$PKG" reliability --service RecordService --service OverlayControlService
+after_count=$(adb shell "ls /sdcard/Movies/BCam/*.mp4" | wc -l)
+[ "$after_count" -gt "$before_count" ] || fail "Quit did not preserve the second recording"

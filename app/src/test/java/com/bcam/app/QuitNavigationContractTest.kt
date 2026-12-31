@@ -16,6 +16,11 @@ class QuitNavigationContractTest {
         assertTrue("Missing fun quitBCam()", src.contains("fun quitBCam()"))
         assertTrue("Missing RecordService.ACTION_STOP", src.contains("RecordService.ACTION_STOP"))
         assertTrue("Missing activity.finishAndRemoveTask()", src.contains("activity.finishAndRemoveTask()"))
+        val quit = src.substringAfter("fun quitBCam()").substringBefore("BackHandler(")
+        assertTrue("Quit must close all own tasks, not merely Settings affinity", quit.contains("appTasks?.forEach"))
+        assertTrue("Quit removes each app task", quit.contains("task.finishAndRemoveTask()"))
+        assertTrue("Stop/save must be requested before closing tasks",
+            quit.indexOf("RecordService.ACTION_STOP") < quit.indexOf("appTasks?.forEach"))
         assertFalse("Legacy close modal must not return", src.contains("quitDialog"))
         assertFalse("Legacy close modal must not return", src.contains("Close settings?"))
         assertFalse("Legacy close modal must not return", src.contains("headlineContent = { Text(\"Close settings\") }"))
