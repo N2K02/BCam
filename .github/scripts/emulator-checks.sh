@@ -2,6 +2,7 @@
 # Runs on a booted emulator: instrumented tests on the debug build, then the
 # minified release build (R8, like the published APK) records a real video.
 set -euo pipefail
+python3 .github/scripts/test_reliability.py
 PKG=com.bcam.app
 SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
 
@@ -35,6 +36,8 @@ adb logcat -c; adb logcat -b crash -c
 
 adb shell am start -W -n "$PKG/.SettingsActivity" -a com.bcam.app.OPEN_HOME
 sleep 5; alive "Home"
+python3 .github/scripts/reliability.py baseline "$PKG" reliability --component "$PKG/.SettingsActivity" --action com.bcam.app.OPEN_HOME
+python3 .github/scripts/reliability.py ui "$PKG" reliability --label Quit
 adb shell am start -W -n "$PKG/.MainActivity"
 sleep 15; alive "Recording"
 adb shell dumpsys activity services "$PKG" | grep -q "isForeground=true" || fail "The recorder did not start in the foreground"
@@ -55,3 +58,14 @@ sleep 4; alive "Settings"
 adb shell am start -W -n "$PKG/.UpdatesActivity"
 sleep 4; alive "Updates"
 echo "Release build recorded $size bytes and every screen opened."
+
+# Exercise the UI Quit with two app tasks and an actual release recorder running.
+# Settings has a separate task affinity from Updates; both must go away.
+before_count=$(adb shell "ls /sdcard/Movies/BCam/*.mp4" | wc -l)
+adb shell am start -W -n "$PKG/.MainActivity"
+sleep 10; alive "Second recording"
+adb shell am start -W -n "$PKG/.SettingsActivity" -a com.bcam.app.OPEN_HOME
+sleep 3
+python3 .github/scripts/reliability.py quit "$PKG" reliability --service RecordService --service OverlayControlService
+after_count=$(adb shell "ls /sdcard/Movies/BCam/*.mp4" | wc -l)
+[ "$after_count" -gt "$before_count" ] || fail "Quit did not preserve the second recording"

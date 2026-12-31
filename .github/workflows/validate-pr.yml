@@ -49,3 +49,9 @@ jobs:
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
           script: bash .github/scripts/emulator-checks.sh
+      - name: Keep reliability screenshots and measurements
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bcam-reliability
+          path: reliability/
