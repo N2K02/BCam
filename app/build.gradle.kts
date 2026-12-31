@@ -11,7 +11,6 @@ val appVersionCode = appVersion.split(".").let { (major, minor) -> major.toInt()
 
 android {
     ndkVersion = "28.2.13676358"
-    if (providers.gradleProperty("nativeReleaseTest").orNull == "true") testBuildType = "release"
     sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("generated/nativeAppJni").get().asFile)
     namespace = "com.bcam.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -69,8 +68,6 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
-    // AndroidX Test references these annotations in its minified instrumentation APK.
-    androidTestImplementation("com.google.errorprone:error_prone_annotations:2.36.0")
 }
 
  

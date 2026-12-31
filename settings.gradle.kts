@@ -31,3 +31,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "BCam"
 include(":app")
+
+// Independent, dependency-free native smoke harness; never included in product builds.
+if (providers.gradleProperty("nativeReleaseTest").orNull == "true") include(":nativeprobe")

@@ -1,0 +1,57 @@
+package com.bcam.app.nativeverify;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.os.Bundle;
+import android.util.Log;
+
+/** Isolated test APK: no product classes, libraries or third-party runner. */
+public final class NativeProbe extends Instrumentation {
+    private Bundle args;
+    private static final String TARGET="com.bcam.app";
+    @Override public void onCreate(Bundle arguments) {
+        super.onCreate(arguments); args=arguments; start();
+    }
+    private static void check(boolean ok,String reason){if(!ok)throw new AssertionError(reason);}
+    @Override public void onStart(){
+        Bundle result=new Bundle();
+        try {
+            Context target=getTargetContext();
+            check(TARGET.equals(target.getPackageName()),"target package");
+            check(!target.getPackageName().equals(getContext().getPackageName()),"separate probe");
+            check(!target.getApplicationInfo().sourceDir.equals(getContext().getApplicationInfo().sourceDir),"separate APKs");
+            check((target.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE)==0,"minified nondebuggable target");
+            PackageInfo info=target.getPackageManager().getPackageInfo(TARGET,0);
+            check(info.versionName.equals(args.getString("expectedVersionName")),"target version name");
+            check(Long.toString(info.getLongVersionCode()).equals(args.getString("expectedVersionCode")),"target version code");
+            ClassLoader loader=target.getClassLoader();
+            Class<?> bridge=Class.forName(TARGET+".NativeApp",true,loader);
+            check(bridge.getClassLoader()==loader,"target classloader");
+            check(bridge.getField("AVAILABLE").getBoolean(null),"actual native library unavailable");
+            verify(bridge);
+            Log.i("N2K02-NativeSmoke","Native kernel loaded and validated");
+            result.putString("stream","\nNATIVE_ASSERTIONS_PASSED\n");
+            finish(Activity.RESULT_OK,result);
+        } catch(Throwable failure){
+            Log.e("N2K02-NativeSmoke","Native smoke failed",failure);
+            result.putString("stream",Log.getStackTraceString(failure));
+            finish(Activity.RESULT_CANCELED,result);
+        }
+    }
+    private static void verify(Class<?> bridge) throws Exception {
+        int[] pixels = new int[102400];
+        for (int i=0;i<pixels.length;i++) pixels[i]=i*0xff12a5ab;
+        java.nio.ByteBuffer out = java.nio.ByteBuffer.allocateDirect(307200);
+        long sum=0;
+        for(int i=0;i<pixels.length;i+=16) {
+            int p=pixels[i]; sum+=(299*((p>>16)&255)+587*((p>>8)&255)+114*(p&255))/1000;
+        }
+        java.lang.reflect.Method method=bridge.getMethod("packRgb",int[].class,java.nio.ByteBuffer.class);
+        check(((Integer) method.invoke(null,pixels,out))==(int)(sum/6400),"brightness");
+        for(int p:pixels){check(out.get()==(byte)(p>>16)&&out.get()==(byte)(p>>8)&&out.get()==(byte)p,"RGB tensor");}
+        check(((Integer) method.invoke(null,new int[1],out))==-1,"malformed pixels");
+    }
+}

@@ -27,12 +27,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.4'
-      - name: Build minified release and native instrumentation test
+      - name: Build minified release and unminified native test fixture
         run: |
           set -euo pipefail
           runner=gradle
           if [ -f ./gradlew ]; then chmod +x ./gradlew; runner=./gradlew; fi
-          "$runner" --no-daemon :app:assembleRelease :app:assembleReleaseAndroidTest -PnativeReleaseTest=true -PemulatorAbi=true
+          "$runner" --no-daemon :app:assembleRelease :nativeprobe:assembleDebug -PnativeReleaseTest=true -PemulatorAbi=true
       - name: Sign app and instrumentation with the same disposable key
         run: |
           set -euo pipefail
@@ -40,12 +40,36 @@ jobs:
           mkdir -p "$RUNNER_TEMP/native-test"
           keytool -genkeypair -keystore "$RUNNER_TEMP/native-test/test.jks" -storepass test123 -keypass test123 -alias native -keyalg RSA -validity 7 -dname CN=NativeSmoke
           app="$(find app/build/outputs/apk/release -name '*.apk' -type f | head -1)"
-          testapk="$(find app/build/outputs/apk/androidTest/release -name '*.apk' -type f | head -1)"
+          testapk="$(find nativeprobe/build/outputs/apk/debug -name '*.apk' -type f | head -1)"
           test -n "$app"; test -n "$testapk"
+          # Only the actual R8 release APK is installed as target, never the debug app.
+          "$bt/aapt2" dump badging "$app" > "$RUNNER_TEMP/native-test/app-badging.txt"
+          if grep -q 'application-debuggable' "$RUNNER_TEMP/native-test/app-badging.txt"; then
+            echo "Native smoke requires a non-debuggable target APK"; exit 1
+          fi
+          grep -F "package: name='com.bcam.app'" "$RUNNER_TEMP/native-test/app-badging.txt"
+          "$bt/aapt2" dump badging "$testapk" > "$RUNNER_TEMP/native-test/test-badging.txt"
+          grep -F "targetPackage='com.bcam.app'" "$RUNNER_TEMP/native-test/test-badging.txt"
+          unzip -l "$testapk" > "$RUNNER_TEMP/native-test/test-entries.txt"
+          if grep -q 'libn2k02_app_native.so' "$RUNNER_TEMP/native-test/test-entries.txt"; then
+            echo "Instrumentation must not contain the target native library"; exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/native-test/test-dex"
+          unzip -q "$testapk" 'classes*.dex' -d "$RUNNER_TEMP/native-test/test-dex"
+          for dex in "$RUNNER_TEMP/native-test/test-dex"/classes*.dex; do
+            "$bt/dexdump" "$dex" > "$RUNNER_TEMP/native-test/dex-list.txt"
+            if grep -Eq "Class descriptor.*Lcom/bcam/app/NativeApp;" "$RUNNER_TEMP/native-test/dex-list.txt"; then
+              echo "Instrumentation must reference the target NativeApp class, not package it"; exit 1
+            fi
+          done
           "$bt/apksigner" sign --ks "$RUNNER_TEMP/native-test/test.jks" --ks-pass pass:test123 --out "$RUNNER_TEMP/native-test/app.apk" "$app"
           "$bt/apksigner" sign --ks "$RUNNER_TEMP/native-test/test.jks" --ks-pass pass:test123 --out "$RUNNER_TEMP/native-test/test.apk" "$testapk"
-          "$bt/apksigner" verify "$RUNNER_TEMP/native-test/app.apk"
-          "$bt/apksigner" verify "$RUNNER_TEMP/native-test/test.apk"
+          "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/native-test/app.apk" > "$RUNNER_TEMP/native-test/app-certs.txt"
+          "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/native-test/test.apk" > "$RUNNER_TEMP/native-test/test-certs.txt"
+          grep -F 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/native-test/app-certs.txt" > "$RUNNER_TEMP/native-test/app-digest.txt"
+          grep -F 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/native-test/test-certs.txt" > "$RUNNER_TEMP/native-test/test-digest.txt"
+          cmp "$RUNNER_TEMP/native-test/app-digest.txt" "$RUNNER_TEMP/native-test/test-digest.txt"
+          sha256sum "$RUNNER_TEMP/native-test/app.apk"
           unzip -l "$RUNNER_TEMP/native-test/app.apk" | grep 'lib/x86_64/libn2k02_app_native.so'
       - name: Enable hardware acceleration
         run: sudo chmod 666 /dev/kvm
@@ -65,3 +89,5 @@ jobs:
             ${{ runner.temp }}/native-test/results.txt
             ${{ runner.temp }}/native-test/crash.txt
             ${{ runner.temp }}/native-test/logcat.txt
+            ${{ runner.temp }}/native-test/native-marker.txt
+            ${{ runner.temp }}/native-test/app-badging.txt
