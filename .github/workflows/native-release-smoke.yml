@@ -66,9 +66,9 @@ jobs:
           "$bt/apksigner" sign --ks "$RUNNER_TEMP/native-test/test.jks" --ks-pass pass:test123 --out "$RUNNER_TEMP/native-test/test.apk" "$testapk"
           "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/native-test/app.apk" > "$RUNNER_TEMP/native-test/app-certs.txt"
           "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/native-test/test.apk" > "$RUNNER_TEMP/native-test/test-certs.txt"
-          grep -F 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/native-test/app-certs.txt" > "$RUNNER_TEMP/native-test/app-digest.txt"
-          grep -F 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/native-test/test-certs.txt" > "$RUNNER_TEMP/native-test/test-digest.txt"
-          cmp "$RUNNER_TEMP/native-test/app-digest.txt" "$RUNNER_TEMP/native-test/test-digest.txt"
+          # Newer apksigner emits e.g. "V3.0 Signer:"; compare unique digest values, not labels.
+          python3 native/verify-signer-digests.py --self-test
+          python3 native/verify-signer-digests.py "$RUNNER_TEMP/native-test/app-certs.txt" "$RUNNER_TEMP/native-test/test-certs.txt"
           sha256sum "$RUNNER_TEMP/native-test/app.apk"
           unzip -l "$RUNNER_TEMP/native-test/app.apk" | grep 'lib/x86_64/libn2k02_app_native.so'
       - name: Enable hardware acceleration
