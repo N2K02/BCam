@@ -32,6 +32,15 @@ public final class NativeProbe extends Instrumentation {
             check(bridge.getClassLoader()==loader,"target classloader");
             check(bridge.getField("AVAILABLE").getBoolean(null),"actual native library unavailable");
             verify(bridge);
+            // The new updater depends on regular NetworkCore. Exercise the actual
+            // target classloader's native planner rather than a Kotlin fallback.
+            Class<?> core=Class.forName("dev.n2k02.networkcore.RustCore",true,loader);
+            check(core.getClassLoader()==loader,"NetworkCore target classloader");
+            Object singleton=core.getField("INSTANCE").get(null);
+            check(Boolean.TRUE.equals(core.getMethod("getAvailable").invoke(singleton)),"NetworkCore native unavailable");
+            long[] plan=(long[])core.getMethod("plan",long.class,int.class,long.class).invoke(null,11L,3,1L);
+            check(java.util.Arrays.equals(plan,new long[]{0L,4L,4L,8L,8L,11L}),"NetworkCore actual native range planner");
+            Log.i("N2K02-NativeSmoke","Verified transitive NetworkCore native planner");
             Log.i("N2K02-NativeSmoke","Native kernel loaded and validated");
             result.putString("stream","\nNATIVE_ASSERTIONS_PASSED\n");
             finish(Activity.RESULT_OK,result);

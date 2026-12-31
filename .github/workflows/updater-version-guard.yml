@@ -36,6 +36,10 @@ jobs:
           if not versions:
               raise SystemExit("::error::Missing pinned dev.n2k02:updater dependency")
           for version in versions:
+              if version == "0.1.0-exp-15094e780544":
+                  if "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1" not in source or "dependsOn(verifySharedUpdateArtifacts)" not in source:
+                      raise SystemExit("::error::Exact experimental updater requires immutable artifact verification")
+                  continue
               if not re.fullmatch(r"\d+(?:\.\d+){2,}", version):
                   raise SystemExit(f"::error::Updater version '{version}' must be a pinned numeric release")
               if tuple(map(int, version.split("."))) < (0, 1, 19):

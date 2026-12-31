@@ -71,6 +71,12 @@ jobs:
           python3 native/verify-signer-digests.py "$RUNNER_TEMP/native-test/app-certs.txt" "$RUNNER_TEMP/native-test/test-certs.txt"
           sha256sum "$RUNNER_TEMP/native-test/app.apk"
           unzip -l "$RUNNER_TEMP/native-test/app.apk" | grep 'lib/x86_64/libn2k02_app_native.so'
+          # Preserve the app's existing shipped ABI set (BCam intentionally filters some).
+          app_abis=$(unzip -Z1 "$RUNNER_TEMP/native-test/app.apk" | awk -F/ '$1=="lib" && $3=="libn2k02_app_native.so" {print $2}' | sort -u)
+          core_abis=$(unzip -Z1 "$RUNNER_TEMP/native-test/app.apk" | awk -F/ '$1=="lib" && $3=="libn2k02_network_jni.so" {print $2}' | sort -u)
+          test -n "$app_abis"; test "$app_abis" = "$core_abis"
+          printf 'Verified matched native app/NetworkCore ABIs: %s\n' "$core_abis"
+          "$bt/zipalign" -c -P 16 4 "$RUNNER_TEMP/native-test/app.apk"
       - name: Enable hardware acceleration
         run: sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2

@@ -14,7 +14,7 @@ dependencyResolutionManagement {
         run {
             val token = providers.environmentVariable("N2K02_PACKAGES_TOKEN").orNull
             require(!token.isNullOrBlank()) { "N2K02_PACKAGES_TOKEN is required for experimental libraries" }
-            listOf("n2k02theme" to "theme", "n2k02updater" to "updater").forEach { (repo, artifact) ->
+            listOf("n2k02theme" to "theme", "n2k02updater" to "updater", "n2k02NetworkCore" to "networkcore").forEach { (repo, artifact) ->
                 maven {
                     name = "N2K02_" + artifact
                     url = uri("https://maven.pkg.github.com/N2K02/$repo")

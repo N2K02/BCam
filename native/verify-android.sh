@@ -33,3 +33,4 @@ test "$status" = 0
 grep -F 'NATIVE_ASSERTIONS_PASSED' "$dir/results.txt"
 grep -F 'INSTRUMENTATION_CODE: -1' "$dir/results.txt"
 grep -F 'Native kernel loaded and validated' "$dir/native-marker.txt"
+grep -F 'Verified transitive NetworkCore native planner' "$dir/native-marker.txt"

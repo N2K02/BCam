@@ -16,9 +16,16 @@ class PublicReleaseContract(unittest.TestCase):
 
     def test_runtime_uses_public_release_adapter(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
-        versions = re.findall(r'dev.n2k02:updater:(\d+\.\d+\.\d+)', build)
-        self.assertTrue(versions)
-        self.assertTrue(all(tuple(map(int, v.split('.'))) >= (0, 1, 34) for v in versions))
+        versions = re.findall(r'\bimplementation\s*\(\s*"dev\.n2k02:updater:([^"]+)"\s*\)', build)
+        self.assertEqual(versions, ["0.1.0-exp-15094e780544"])
+        self.assertIn("f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1", build)
+        self.assertIn("0.1.0-exp-306c8ac99a78", build)
+        self.assertIn("5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381", build)
+        self.assertIn('dependsOn(verifySharedUpdateArtifacts)', build)
+        self.assertIn('isTransitive = false', build)
+        self.assertIn('debugRuntimeClasspath', build)
+        self.assertIn('releaseRuntimeClasspath', build)
+        self.assertIn('check(actualSha == expectedSha)', build)
         for p in (ROOT / 'app/src').rglob('*.kt'):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))
