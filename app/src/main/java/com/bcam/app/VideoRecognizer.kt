@@ -17,6 +17,7 @@ import org.tensorflow.lite.Interpreter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Recognises everyday things in a picture. EfficientDet-Lite0 (Apache-2.0) is part of the app and
@@ -42,36 +43,39 @@ internal class VideoRecognizer(context: Context) : AutoCloseable {
     private val kinds = Array(1) { FloatArray(RESULTS) }
     private val certainty = Array(1) { FloatArray(RESULTS) }
     private val count = FloatArray(1)
+    private val accepted = IntArray(RESULTS)
     private val inputs = arrayOf<Any>(input)
     private val outputs: Map<Int, Any> = mapOf(0 to places, 1 to kinds, 2 to certainty, 3 to count)
 
     /** What is in [picture], and how bright it is. */
     fun look(picture: Bitmap): Pair<List<Seen>, Int> {
         val small = Bitmap.createScaledBitmap(picture, SIDE, SIDE, true)
-        small.getPixels(pixels, 0, SIDE, 0, 0, SIDE, SIDE)
-        if (small !== picture) small.recycle()
+        try { small.getPixels(pixels, 0, SIDE, 0, 0, SIDE, SIDE) }
+        finally { if (small !== picture) small.recycle() }
         val brightness = PixelPreparation.fill(pixels, input)
         // The interpreter overwrites all output tensors. Reset count defensively.
         count[0] = 0f
         interpreter.runForMultipleInputsOutputs(inputs, outputs)
-        val seen = (0 until count[0].toInt().coerceIn(0, RESULTS)).mapNotNull { i ->
+        val valid = DetectionOutputs.select(kinds[0], certainty[0], count[0], NAMES.size, accepted)
+        val seen = (0 until valid).mapNotNull { index ->
+            val i = accepted[index]
             NAMES.getOrNull(kinds[0][i].toInt())?.takeIf(String::isNotEmpty)?.let { Seen(it, certainty[0][i]) }
         }
         return seen to brightness
     }
 
     /** Looks at a few moments of the video. Null when it can't be opened. */
-    fun look(context: Context, video: RecordedVideo): VideoTags? {
+    fun look(context: Context, video: RecordedVideo, stop: () -> Boolean = { false }): VideoTags? {
         val source = MediaMetadataRetriever()
         try {
             if (video.file != null) source.setDataSource(video.file.absolutePath) else source.setDataSource(context, video.uri)
             val duration = source.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null
-            val results = VideoTagPolicy.moments(duration).mapNotNull { at ->
+            val results = VideoScan.collect(VideoTagPolicy.moments(duration), stop) { at ->
                 val option = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
                 val picture = if (Build.VERSION.SDK_INT >= 27) source.getScaledFrameAtTime(at * 1000, option, 640, 640)
                     else source.getFrameAtTime(at * 1000, option)
-                picture?.let { look(it).also { _ -> picture.recycle() } }
-            }
+                picture?.let { try { look(it) } finally { picture.recycle() } }
+            } ?: return null
             if (results.isEmpty()) return null
             return VideoTagPolicy.tags(results.map { it.first }, results.map { it.second })
         } catch (error: Exception) {
@@ -122,23 +126,23 @@ internal object VideoTagStore {
 /** Looks at new videos once the camera is off and the battery isn't low. */
 class VideoTagService : JobService() {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "video-tags") }
-    @Volatile private var stopped = false
+    private val generation = AtomicLong()
 
     override fun onStartJob(params: JobParameters): Boolean {
-        stopped = false
+        val token = generation.incrementAndGet()
         worker.execute {
             // Background priority: the phone's small cores are plenty for this.
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-            val later = runCatching { work(this) { stopped || RecordService.isRunning } }
+            val later = runCatching { work(this) { generation.get() != token || RecordService.isRunning } }
                 .onFailure { Log.w("BCam", "Videos could not be looked at", it) }.getOrDefault(false)
-            if (!stopped) jobFinished(params, later)
+            if (generation.get() == token) jobFinished(params, later)
         }
         return true
     }
 
-    override fun onStopJob(params: JobParameters): Boolean { stopped = true; return true }
+    override fun onStopJob(params: JobParameters): Boolean { generation.incrementAndGet(); return true }
 
-    override fun onDestroy() { stopped = true; worker.shutdown(); super.onDestroy() }
+    override fun onDestroy() { generation.incrementAndGet(); worker.shutdown(); super.onDestroy() }
 
     companion object {
         private const val JOB_ID = 51
@@ -155,9 +159,15 @@ class VideoTagService : JobService() {
                 fresh.forEach { video ->
                     if (stop()) return true
                     val began = SystemClock.elapsedRealtime()
-                    val tags = recognizer.look(context, video) ?: VideoTags(emptyList(), dark = false)
-                    VideoTagStore.put(context, video.name, tags)
-                    Log.i("BCam", "Looked at a video in ${SystemClock.elapsedRealtime() - began} ms: ${tags.things.size} things, dark ${tags.dark}")
+                    var cancelled = false
+                    val tags = recognizer.look(context, video) {
+                        if (stop()) cancelled = true
+                        cancelled
+                    }
+                    if (cancelled || stop()) return true
+                    val completed = tags ?: VideoTags(emptyList(), dark = false)
+                    VideoTagStore.put(context, video.name, completed)
+                    Log.i("BCam", "Looked at a video in ${SystemClock.elapsedRealtime() - began} ms: ${completed.things.size} things, dark ${completed.dark}")
                 }
             }
             return false

@@ -53,7 +53,7 @@ internal object VideoTagPolicy {
     /** A thing counts when it is seen twice, or once beyond doubt. */
     fun tags(pictures: List<List<Seen>>, brightness: List<Int>): VideoTags {
         val best = pictures.flatMap { picture ->
-            picture.filter { it.certainty >= LIKELY }.groupBy { it.name }.map { (name, seen) -> Seen(name, seen.maxOf { it.certainty }) }
+            picture.filter { it.certainty.isFinite() && it.certainty in LIKELY..1f }.groupBy { it.name }.map { (name, seen) -> Seen(name, seen.maxOf { it.certainty }) }
         }.groupBy { it.name }
         val things = best.filter { (_, seen) -> seen.size >= 2 || seen.any { it.certainty >= SURE } }
             .entries.sortedByDescending { (_, seen) -> seen.sumOf { it.certainty.toDouble() } }

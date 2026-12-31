@@ -32,3 +32,27 @@ let expected=p.iter().step_by(16).map(|&x|(299*((x>>16)&255)+587*((x>>8)&255)+11
 assert_eq!(pack(&p,&mut o),Some(expected as i32));for (x,d) in p.iter().zip(o.chunks_exact(3)){assert_eq!(d,&[(x>>16) as u8,(x>>8) as u8,*x as u8]);}}
 #[test] fn limits(){assert_eq!(pack(&[],&mut[]),None);assert_eq!(unsafe{pack_rgb(std::ptr::null(),0,std::ptr::null_mut(),0)},-1);}
 }
+
+// Fixed model-output budget: reject malformed count/classes/confidences before tags are created.
+fn detection_indices(kinds:&[f32], scores:&[f32], count:f32, classes:i32, out:&mut [i32])->Option<usize> {
+    let n=kinds.len();
+    if n>25||scores.len()!=n||out.len()<n||classes<=0||classes>1000{return None}
+    if !count.is_finite()||count<0.0||count>n as f32||count!=(count as usize) as f32{return Some(0)}
+    let mut kept=0;
+    for i in 0..count as usize {
+        let k=kinds[i];let score=scores[i];
+        if k.is_finite()&&k>=0.0&&k<classes as f32&&k==(k as i32) as f32&&score.is_finite()&&(0.0..=1.0).contains(&score) {
+            out[kept]=i as i32;kept+=1;
+        }
+    }
+    Some(kept)
+}
+// SAFETY: JNI validates lengths, and the three arrays are distinct C stack storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn detection_filter(k:*const f32,s:*const f32,n:usize,count:f32,classes:i32,out:*mut i32,m:usize)->i32 {
+    if k.is_null()||s.is_null()||out.is_null()||n>25||m<n||m>25{return -1}
+    detection_indices(unsafe{core::slice::from_raw_parts(k,n)},unsafe{core::slice::from_raw_parts(s,n)},count,classes,unsafe{core::slice::from_raw_parts_mut(out,m)}).map(|x|x as i32).unwrap_or(-1)
+}
+#[cfg(test)]mod detection_tests {use super::*;
+#[test]fn malformed_is_not_a_person(){let k=[0.0,f32::NAN,2.5,3.0,4.0,5.0,200.0,6.0];let s=[0.8,0.9,0.8,f32::INFINITY,1.1,-0.2,0.7,0.6];let mut out=[-1;8];assert_eq!(detection_indices(&k,&s,8.0,90,&mut out),Some(2));assert_eq!(&out[..2],&[0,7]);assert_eq!(detection_indices(&k,&s,f32::NAN,90,&mut out),Some(0));assert_eq!(detection_indices(&k,&s,8.5,90,&mut out),Some(0));assert_eq!(detection_indices(&k,&s,8.0,90,&mut out[..2]),None);}
+}

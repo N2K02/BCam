@@ -62,5 +62,9 @@ public final class NativeProbe extends Instrumentation {
         check(((Integer) method.invoke(null,pixels,out))==(int)(sum/6400),"brightness");
         for(int p:pixels){check(out.get()==(byte)(p>>16)&&out.get()==(byte)(p>>8)&&out.get()==(byte)p,"RGB tensor");}
         check(((Integer) method.invoke(null,new int[1],out))==-1,"malformed pixels");
+        java.lang.reflect.Method filter=bridge.getMethod("filterDetections",float[].class,float[].class,float.class,int.class,int[].class);
+        int[] indices=new int[4];
+        int count=(Integer)filter.invoke(null,new float[]{0f,Float.NaN,2.5f,3f},new float[]{.8f,.9f,.9f,.7f},4f,90,indices);
+        check(count==2&&indices[0]==0&&indices[1]==3,"Native model-output sanitation");
     }
 }

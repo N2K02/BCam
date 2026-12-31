@@ -7,4 +7,5 @@ public final class NativeApp {
     static { boolean ok; try { System.loadLibrary("n2k02_app_native"); ok = true; }
         catch (LinkageError | SecurityException e) { ok = false; } AVAILABLE = ok; }
     public static native int packRgb(int[] pixels, java.nio.ByteBuffer output);
+    public static native int filterDetections(float[] kinds, float[] scores, float count, int classes, int[] out);
 }
