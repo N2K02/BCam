@@ -100,3 +100,24 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifySharedUpdaterVersion)
 }
+
+
+// Material3's expressive APIs are alpha ABI. Check the selected module, not
+// merely the declaration: a BOM or transitive dependency can silently change it.
+val verifyComposeMaterial3RuntimeAbi by tasks.registering {
+    group = "verification"
+    doLast {
+        val expected = "1.6.0-alpha03"
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val versions = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }
+                .filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
+            check(versions.any { it.name == "material3" } && versions.all { it.version == expected }) {
+                "$name resolved Material3 $versions; expected $expected. Review expressive ABI before changing the pin."
+            }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyComposeMaterial3RuntimeAbi)
+}
