@@ -86,6 +86,10 @@ adb shell cmd jobscheduler run -f "$PKG" 51 || true
 for _ in $(seq 30); do adb logcat -d -s BCam | grep -q "Looked at a video" && break; sleep 1; done
 LOOK=$(adb logcat -d -s BCam | grep -o "Looked at a video.*" | tail -1)
 [ -n "$LOOK" ] || fail "The release build did not look at the video it recorded"
+MODEL_MODE=$(adb logcat -d -s BCam | grep -o "Model buffer mode=mapped bytes=[0-9]*" | tail -1)
+[ -n "$MODEL_MODE" ] || fail "The release model was not mapped from the APK"
+echo "::notice title=Mapped model::$MODEL_MODE"
+
 alive "Recognising the video"
 echo "::notice title=Video recognition::$LOOK"
 adb shell am start -W -n "$PKG/.SettingsActivity"

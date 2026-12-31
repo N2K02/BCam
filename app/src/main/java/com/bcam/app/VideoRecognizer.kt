@@ -23,12 +23,27 @@ import java.util.concurrent.Executors
  * runs on the phone's processor, so no picture is ever sent anywhere and it works without internet.
  */
 internal class VideoRecognizer(context: Context) : AutoCloseable {
-    private val interpreter = Interpreter(
-        context.assets.open(MODEL).use { it.readBytes() }.let { bytes ->
-            ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).apply { put(bytes); rewind() }
-        }, Interpreter.Options().setNumThreads(2))
+    private val modelBuffer = ModelBuffers.load(
+        mapped = {
+            context.assets.openFd(MODEL).use { asset ->
+                asset.createInputStream().use { stream ->
+                    ModelBuffers.map(stream.channel, asset.startOffset, asset.declaredLength)
+                }
+            }
+        },
+        stream = { context.assets.open(MODEL) },
+        onMode = { mode, bytes -> Log.i(TAG, "Model buffer mode=$mode bytes=$bytes") },
+    )
+    private val interpreter = Interpreter(modelBuffer, Interpreter.Options().setNumThreads(2))
     private val input = ByteBuffer.allocateDirect(SIDE * SIDE * 3).order(ByteOrder.nativeOrder())
     private val pixels = IntArray(SIDE * SIDE)
+    // One recognizer runs serially on the tagging worker; keep tensor storage across frames.
+    private val places = Array(1) { Array(RESULTS) { FloatArray(4) } }
+    private val kinds = Array(1) { FloatArray(RESULTS) }
+    private val certainty = Array(1) { FloatArray(RESULTS) }
+    private val count = FloatArray(1)
+    private val inputs = arrayOf<Any>(input)
+    private val outputs: Map<Int, Any> = mapOf(0 to places, 1 to kinds, 2 to certainty, 3 to count)
 
     /** What is in [picture], and how bright it is. */
     fun look(picture: Bitmap): Pair<List<Seen>, Int> {
@@ -42,11 +57,9 @@ internal class VideoRecognizer(context: Context) : AutoCloseable {
             input.put(p.toByte())
         }
         input.rewind()
-        val places = Array(1) { Array(RESULTS) { FloatArray(4) } }
-        val kinds = Array(1) { FloatArray(RESULTS) }
-        val certainty = Array(1) { FloatArray(RESULTS) }
-        val count = FloatArray(1)
-        interpreter.runForMultipleInputsOutputs(arrayOf<Any>(input), mapOf(0 to places, 1 to kinds, 2 to certainty, 3 to count))
+        // The interpreter overwrites all output tensors. Reset count defensively.
+        count[0] = 0f
+        interpreter.runForMultipleInputsOutputs(inputs, outputs)
         val seen = (0 until count[0].toInt().coerceIn(0, RESULTS)).mapNotNull { i ->
             NAMES.getOrNull(kinds[0][i].toInt())?.takeIf(String::isNotEmpty)?.let { Seen(it, certainty[0][i]) }
         }
