@@ -1,0 +1,69 @@
+name: Native release smoke
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-release-smoke-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  signed-native:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.9.4'
+      - name: Build minified release and native instrumentation test
+        run: |
+          set -euo pipefail
+          runner=gradle
+          if [ -f ./gradlew ]; then chmod +x ./gradlew; runner=./gradlew; fi
+          "$runner" --no-daemon :app:assembleRelease :app:assembleReleaseAndroidTest -PnativeReleaseTest=true -PemulatorAbi=true
+      - name: Sign app and instrumentation with the same disposable key
+        run: |
+          set -euo pipefail
+          bt="$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)"
+          mkdir -p "$RUNNER_TEMP/native-test"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/native-test/test.jks" -storepass test123 -keypass test123 -alias native -keyalg RSA -validity 7 -dname CN=NativeSmoke
+          app="$(find app/build/outputs/apk/release -name '*.apk' -type f | head -1)"
+          testapk="$(find app/build/outputs/apk/androidTest/release -name '*.apk' -type f | head -1)"
+          test -n "$app"; test -n "$testapk"
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/native-test/test.jks" --ks-pass pass:test123 --out "$RUNNER_TEMP/native-test/app.apk" "$app"
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/native-test/test.jks" --ks-pass pass:test123 --out "$RUNNER_TEMP/native-test/test.apk" "$testapk"
+          "$bt/apksigner" verify "$RUNNER_TEMP/native-test/app.apk"
+          "$bt/apksigner" verify "$RUNNER_TEMP/native-test/test.apk"
+          unzip -l "$RUNNER_TEMP/native-test/app.apk" | grep 'lib/x86_64/libn2k02_app_native.so'
+      - name: Enable hardware acceleration
+        run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: default
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            set -euo pipefail
+            adb install "$RUNNER_TEMP/native-test/app.apk"
+            adb install "$RUNNER_TEMP/native-test/test.apk"
+            adb shell am instrument -w -r -e class com.bcam.app.NativeAppDeviceTest com.bcam.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/native-test/results.txt"
+            grep -F 'OK (1 test)' "$RUNNER_TEMP/native-test/results.txt"
+      - name: Preserve test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-release-smoke
+          path: ${{ runner.temp }}/native-test/results.txt

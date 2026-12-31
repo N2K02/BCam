@@ -50,20 +50,14 @@ internal class VideoRecognizer(context: Context) : AutoCloseable {
         val small = Bitmap.createScaledBitmap(picture, SIDE, SIDE, true)
         small.getPixels(pixels, 0, SIDE, 0, 0, SIDE, SIDE)
         if (small !== picture) small.recycle()
-        input.rewind()
-        pixels.forEach { p ->
-            input.put((p shr 16).toByte())
-            input.put((p shr 8).toByte())
-            input.put(p.toByte())
-        }
-        input.rewind()
+        val brightness = PixelPreparation.fill(pixels, input)
         // The interpreter overwrites all output tensors. Reset count defensively.
         count[0] = 0f
         interpreter.runForMultipleInputsOutputs(inputs, outputs)
         val seen = (0 until count[0].toInt().coerceIn(0, RESULTS)).mapNotNull { i ->
             NAMES.getOrNull(kinds[0][i].toInt())?.takeIf(String::isNotEmpty)?.let { Seen(it, certainty[0][i]) }
         }
-        return seen to VideoTagPolicy.brightness(pixels)
+        return seen to brightness
     }
 
     /** Looks at a few moments of the video. Null when it can't be opened. */
