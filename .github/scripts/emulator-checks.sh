@@ -42,6 +42,41 @@ adb shell am start -W -n "$PKG/.MainActivity"
 sleep 15; alive "Recording"
 adb shell dumpsys activity services "$PKG" | grep -q "isForeground=true" || fail "The recorder did not start in the foreground"
 adb shell dumpsys activity services "$PKG" | grep -q OverlayControlService || fail "The floating controls did not start"
+# The camera's partial wake lock is necessary; only the display-only overlay
+# animation must stop. Two actual sleep/wake cycles also prove catch-up.
+blink_count() {
+  adb logcat -d -s BCam-OVERLAY:D '*:S' | sed -n "s/.*$1 blink_count=\([0-9][0-9]*\).*/\1/p" | tail -1
+}
+wait_log_count() {
+  local state="$1" previous="$2" count=""
+  for _ in $(seq 20); do
+    count=$(blink_count "$state")
+    if [ -n "$count" ] && [ "$count" != "$previous" ]; then printf '%s' "$count"; return 0; fi
+    sleep 1
+  done
+  return 1
+}
+adb shell input keyevent KEYCODE_SLEEP
+off=$(wait_log_count DISPLAY_OFF "") || fail "Overlay did not observe screen off"
+[ "$off" -gt 0 ] || fail "Recording dot was never blinking before screen off"
+sleep 12
+alive "Screen-off recording"
+adb shell dumpsys activity services "$PKG" | grep -q "isForeground=true" || fail "Recorder stopped while display was off"
+adb shell input keyevent KEYCODE_WAKEUP
+on=$(wait_log_count DISPLAY_ON "") || fail "Overlay did not observe screen on"
+[ "$off" = "$on" ] || fail "Display-only blink callbacks ran while dark: $off -> $on"
+sleep 4
+adb shell input keyevent KEYCODE_SLEEP
+off2=$(wait_log_count DISPLAY_OFF "$off") || fail "Blinking did not restart on screen wake"
+[ "$off2" -gt "$on" ] || fail "Blinking did not resume on screen wake"
+sleep 3
+adb shell input keyevent KEYCODE_WAKEUP
+on2=$(wait_log_count DISPLAY_ON "$on") || fail "Overlay did not observe second screen wake"
+[ "$off2" = "$on2" ] || fail "Display-only blink callbacks ran while dark on second cycle"
+adb shell wm dismiss-keyguard || true
+printf 'BCam active recording: dark blink callbacks = 0 twice; visible callbacks resumed (%s -> %s).\n' "$on" "$off2"
+mkdir -p reliability
+printf '{"dark_callbacks_first":0,"dark_callbacks_second":0,"visible_callbacks_between":%s}\n' "$((off2-on))" > reliability/overlay-screen-gate.json
 adb shell am startservice -n "$PKG/.RecordService" -a com.bcam.app.STOP
 sleep 6; alive "Saving"
 size=$(adb shell "stat -c %s /sdcard/Movies/BCam/*.mp4" | tr -d '\r' | sort -n | tail -1)

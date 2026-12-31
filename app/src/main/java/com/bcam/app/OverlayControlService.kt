@@ -46,16 +46,23 @@ class OverlayControlService : Service() {
     private var stopButton: ImageButton? = null
     private var layout: WindowManager.LayoutParams? = null
     private var blinking = false
-    /** Two steps a second instead of an animation, which would redraw the screen all recording long. */
+    private var dim = false
+    private var screenInteractive = true
+    private var blinkCallbacks = 0L
+
+    /** Two steps a second only while the dot is visible. No timer or Binder call when dark. */
+    private fun canBlink(): Boolean = OverlayBlinkPolicy.shouldBlink(
+        screenInteractive, RecordService.isRecordingActive && !RecordService.isPaused &&
+            !RecordService.isPausePending && !stopping, root != null,
+    )
+
     private val blink = object : Runnable {
-        private var dim = false
         override fun run() {
-            if (!blinking) return
-            if (getSystemService(PowerManager::class.java).isInteractive) {
-                dim = !dim
-                statusDot?.alpha = if (dim) 0.3f else 1f
-            }
-            handler.postDelayed(this, 650L)
+            if (!blinking || !canBlink()) { stopBlinking(); return }
+            blinkCallbacks++
+            dim = !dim
+            statusDot?.alpha = if (dim) 0.3f else 1f
+            handler.postDelayed(this, OverlayBlinkPolicy.INTERVAL_MS)
         }
     }
     private var stopping = false
@@ -64,17 +71,38 @@ class OverlayControlService : Service() {
     // covers missed broadcasts without waking the phone every 300 ms.
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == ACTION_STATUS_CHANGED) {
-                handler.removeCallbacks(refresh)
-                handler.post(refresh)
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    if (screenInteractive) {
+                        screenInteractive = false
+                        stopBlinking()
+                        AppLog.add("OVERLAY", "DISPLAY_OFF blink_count=$blinkCallbacks")
+                    }
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    if (!screenInteractive) {
+                        screenInteractive = true
+                        AppLog.add("OVERLAY", "DISPLAY_ON blink_count=$blinkCallbacks")
+                        handler.removeCallbacks(refresh)
+                        handler.post(refresh)
+                    }
+                }
+                ACTION_STATUS_CHANGED -> {
+                    handler.removeCallbacks(refresh)
+                    handler.post(refresh)
+                }
             }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        screenInteractive = getSystemService(PowerManager::class.java).isInteractive
         ContextCompat.registerReceiver(
-            this, statusReceiver, IntentFilter(ACTION_STATUS_CHANGED),
+            this, statusReceiver, IntentFilter(ACTION_STATUS_CHANGED).apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
     }
@@ -276,10 +304,12 @@ class OverlayControlService : Service() {
             setStatusColor(Color.RED)
             contentDescription = "Recording. Drag controls"
         }
-        if (!blinking) {
-            blinking = true
-            handler.postDelayed(blink, 650L)
-        }
+        if (canBlink()) {
+            if (!blinking) {
+                blinking = true
+                handler.postDelayed(blink, OverlayBlinkPolicy.INTERVAL_MS)
+            }
+        } else stopBlinking()
         pauseButton?.apply {
             setImageResource(android.R.drawable.ic_media_pause)
             contentDescription = "Pause recording"
@@ -347,8 +377,9 @@ class OverlayControlService : Service() {
 
     private fun stopBlinking() {
         blinking = false
+        dim = false
         handler.removeCallbacks(blink)
-        statusDot?.alpha = 1f
+        statusDot?.let { if (it.alpha != 1f) it.alpha = 1f }
     }
 
     private fun screenSize(): Pair<Int, Int> =
@@ -386,7 +417,9 @@ private class RecordingStatusDot(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.RED }
     private val radius = 7f * resources.displayMetrics.density
     init { isClickable = true }
-    fun setStatusColor(color: Int) { paint.color = color; invalidate() }
+    fun setStatusColor(color: Int) {
+        if (paint.color != color) { paint.color = color; invalidate() }
+    }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         canvas.drawCircle(width / 2f, height / 2f, radius, paint)
