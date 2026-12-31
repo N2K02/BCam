@@ -12,7 +12,7 @@ val appVersionCode = appVersion.split(".").let { (major, minor) -> major.toInt()
 android {
     ndkVersion = "28.2.13676358"
     if (providers.gradleProperty("nativeReleaseTest").orNull == "true") testBuildType = "release"
-    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("generated/nativeAppJni"))
+    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("generated/nativeAppJni").get().asFile)
     namespace = "com.bcam.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
 
