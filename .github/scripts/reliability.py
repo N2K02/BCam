@@ -61,10 +61,24 @@ def baseline(pkg, component, out, action=None):
     }, indent=2) + "\n")
 
 
+def active_package(text, field):
+    """Use only the explicitly current/resumed component, never history or substring matches."""
+    records = re.findall(r"^\s*" + re.escape(field) + r"\s*[:=]\s*(.+)$", text, re.M)
+    packages = set()
+    for record in records:
+        match = re.search(r"(?:^|\s)([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)/[^\s}]+", record)
+        if match:
+            packages.add(match.group(1))
+    return (next(iter(packages)) if len(packages) == 1 else None), bool(records)
+
+
 def focus():
-    text = shell("dumpsys window windows")
-    match = re.search(r"^\s*mCurrentFocus=(.*)", text, re.M)
-    return match.group(1) if match else ""
+    # 'dumpsys window windows' can omit the global current focus record on newer APIs.
+    # Null or ambiguous current focus is transitional, never proof of successful Quit.
+    package, found = active_package(shell("dumpsys window"), "mCurrentFocus")
+    if found:
+        return package
+    return active_package(shell("dumpsys activity activities"), "topResumedActivity")[0]
 
 
 def service(pkg, name):
@@ -104,19 +118,20 @@ def ui_variant(pkg, out, label):
         shell("cmd uimode night yes")
         shell("settings put system font_scale 1.3")
         time.sleep(5)
-        assert pkg + "/" in focus(), "activity left foreground"
+        wait(lambda: focus() == pkg, "activity left foreground after configuration change", 45)
         tap_target(pkg, label)  # Find, do not activate.
         screenshot(out, "dark-large-font")
     finally:
         shell("settings " + ("delete system font_scale" if old_scale == "null" else "put system font_scale " + old_scale))
         shell("cmd uimode night no")
         time.sleep(4)
+        wait(lambda: focus() == pkg, "activity did not return after restoring settings", 45)
 
 
 def quit_app(pkg, out, services=(), jobs=(), point=None, wake_check=False):
     """Tap the actual Quit affordance. Never force-stop to fake successful cleanup."""
     out = Path(out)
-    assert pkg + "/" in focus(), "app not in foreground before Quit"
+    wait(lambda: focus() == pkg, "app not in foreground before Quit", 30)
     for name in services:
         assert service(pkg, name), "missing service before Quit: " + name
     x, y = point or tap_target(pkg, "Quit")
@@ -125,7 +140,7 @@ def quit_app(pkg, out, services=(), jobs=(), point=None, wake_check=False):
     shell(f"input tap {x} {y}")
     def stopped():
         current = focus()
-        return bool(current) and current != "null" and pkg + "/" not in current and not any(
+        return bool(current) and current != pkg and not any(
             service(pkg, name) for name in services) and not any(job(pkg, name) for name in jobs)
     wait(stopped, "Quit did not leave app and stop owned resources", 45)
     if wake_check:

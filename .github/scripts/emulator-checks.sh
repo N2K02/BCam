@@ -2,6 +2,7 @@
 # Runs on a booted emulator: instrumented tests on the debug build, then the
 # minified release build (R8, like the published APK) records a real video.
 set -euo pipefail
+python3 .github/scripts/test_reliability.py
 PKG=com.bcam.app
 SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
 
