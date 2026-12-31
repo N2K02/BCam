@@ -55,15 +55,13 @@ jobs:
           arch: x86_64
           target: default
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: |
-            set -euo pipefail
-            adb install "$RUNNER_TEMP/native-test/app.apk"
-            adb install "$RUNNER_TEMP/native-test/test.apk"
-            adb shell am instrument -w -r -e class com.bcam.app.NativeAppDeviceTest com.bcam.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/native-test/results.txt"
-            grep -F 'OK (1 test)' "$RUNNER_TEMP/native-test/results.txt"
+          script: bash native/verify-android.sh com.bcam.app
       - name: Preserve test results
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: native-release-smoke
-          path: ${{ runner.temp }}/native-test/results.txt
+          path: |
+            ${{ runner.temp }}/native-test/results.txt
+            ${{ runner.temp }}/native-test/crash.txt
+            ${{ runner.temp }}/native-test/logcat.txt
