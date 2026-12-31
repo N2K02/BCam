@@ -5,6 +5,8 @@ dir="$RUNNER_TEMP/native-test"
 # Avoid incremental loading races for the re-signed native APK and test-only APK.
 adb install --no-incremental "$dir/app.apk"
 adb install --no-incremental -t "$dir/test.apk"
+adb shell pm list instrumentation "$package" | tr -d '\r' > "$dir/instrumentation.txt"
+grep -F "$package.nativeverify/" "$dir/instrumentation.txt" | grep -F "(target=$package)"
 expected="$(sha256sum "$dir/app.apk" | awk '{print $1}')"
 path="$(adb shell pm path "$package" | tr -d '\r' | sed -n 's/^package://p' | head -1)"
 test -n "$path"

@@ -48,8 +48,8 @@ jobs:
             echo "Native smoke requires a non-debuggable target APK"; exit 1
           fi
           grep -F "package: name='com.bcam.app'" "$RUNNER_TEMP/native-test/app-badging.txt"
-          "$bt/aapt2" dump badging "$testapk" > "$RUNNER_TEMP/native-test/test-badging.txt"
-          grep -F "targetPackage='com.bcam.app'" "$RUNNER_TEMP/native-test/test-badging.txt"
+          "$bt/aapt2" dump xmltree "$testapk" --file AndroidManifest.xml > "$RUNNER_TEMP/native-test/test-manifest.txt"
+          grep -F 'android:targetPackage(0x01010021)="com.bcam.app"' "$RUNNER_TEMP/native-test/test-manifest.txt"
           unzip -l "$testapk" > "$RUNNER_TEMP/native-test/test-entries.txt"
           if grep -q 'libn2k02_app_native.so' "$RUNNER_TEMP/native-test/test-entries.txt"; then
             echo "Instrumentation must not contain the target native library"; exit 1
@@ -91,3 +91,4 @@ jobs:
             ${{ runner.temp }}/native-test/logcat.txt
             ${{ runner.temp }}/native-test/native-marker.txt
             ${{ runner.temp }}/native-test/app-badging.txt
+            ${{ runner.temp }}/native-test/test-manifest.txt
