@@ -135,6 +135,12 @@ internal fun BCamMaterialScreen(
             activity.startService(android.content.Intent(activity, RecordService::class.java)
                 .setAction(RecordService.ACTION_STOP))
         }
+        // Settings has its own task affinity; Updates may be in the ordinary
+        // app task. Closing only this Activity can expose another BCam page.
+        activity.getSystemService(android.app.ActivityManager::class.java)
+            ?.appTasks?.forEach { task ->
+                runCatching { task.finishAndRemoveTask() }
+            }
         activity.finishAndRemoveTask()
     }
     BackHandler(enabled = page != BCamPage.SETTINGS && page != BCamPage.HOME) {

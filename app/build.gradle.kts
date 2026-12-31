@@ -54,17 +54,18 @@ android {
 
  // Experimental only: private libraries are absent from production builds.
 dependencies {
-    implementation("dev.n2k02:theme:0.1.20")
-    implementation("dev.n2k02:updater:0.1.49")
-    implementation("androidx.compose.material3:material3:1.6.0-alpha01")
-    implementation("androidx.activity:activity-compose:1.11.0")
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    implementation("dev.n2k02:theme:0.1.21")
+    implementation("dev.n2k02:updater:0.1.52")
+    implementation("androidx.compose.material3:material3:1.6.0-alpha03")
+    implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // Runs the bundled recognition model on the phone (Apache-2.0). Nothing is sent anywhere.
-    implementation("com.google.ai.edge.litert:litert:1.4.0")
+    implementation("com.google.ai.edge.litert:litert:2.5.0")
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
 }
 
  
@@ -98,4 +99,30 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
 // preBuild precedes both release and debug APK builds; check covers verification.
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifySharedUpdaterVersion)
+}
+
+
+// Material3's expressive APIs are alpha ABI. Check the selected module, not
+// merely the declaration: a BOM or transitive dependency can silently change it.
+val verifyComposeMaterial3RuntimeAbi by tasks.registering {
+    group = "verification"
+    doLast {
+        val expected = "1.6.0-alpha03"
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val selected = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }
+            val shared = selected.filter { it.group == "dev.n2k02" && it.name in setOf("theme", "updater") }
+                .associate { it.name to it.version }
+            check(shared == mapOf("theme" to "0.1.21", "updater" to "0.1.52")) {
+                "$name resolved shared packages $shared; expected published theme 0.1.21 and updater 0.1.52."
+            }
+            val versions = selected.filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
+            check(versions.any { it.name == "material3" } && versions.all { it.version == expected }) {
+                "$name resolved Material3 $versions; expected $expected. Review expressive ABI before changing the pin."
+            }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyComposeMaterial3RuntimeAbi)
 }
