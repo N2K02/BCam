@@ -7,6 +7,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 class PublicReleaseContract(unittest.TestCase):
+    def test_emulator_validation_is_manual_only(self):
+        validation = (ROOT / '.github/workflows/validate-pr.yml').read_text()
+        self.assertIn('  workflow_dispatch:', validation)
+        self.assertIn("  emulator:\n    # Real-device verification is preferred; opt in to emulator runtime testing manually.\n    if: github.event_name == 'workflow_dispatch'", validation)
+        self.assertIn('testDebugUnitTest', validation)
+        self.assertIn('android-emulator-runner', validation)
+
     def test_curated_release_notes_are_bounded_and_shared_by_both_channels(self):
         import subprocess
         import release_notes
