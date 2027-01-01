@@ -58,14 +58,14 @@ android {
 
  // Experimental only: private libraries are absent from production builds.
 // Immutable shared dashboard AAR verified by library PR and signed release consumer.
-val themeVersion = "0.1.0-exp-3139415ce1d1"
+val themeVersion = "0.1.0-exp-8e62557f2b5e"
 configurations.configureEach {
     resolutionStrategy.force("dev.n2k02:theme:$themeVersion")
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
-    implementation("dev.n2k02:updater:0.1.0-exp-c34ddeea1260") { version { strictly("0.1.0-exp-c34ddeea1260") } }
+    implementation("dev.n2k02:updater:0.1.0-exp-80a6fbed752f") { version { strictly("0.1.0-exp-80a6fbed752f") } }
     implementation("androidx.compose.material3:material3:1.6.0-alpha03")
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
@@ -94,7 +94,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // Only the independently verified exact experimental artifact is exempt from the stable minimum.
-            if (version == "0.1.0-exp-c34ddeea1260") return@forEach
+            if (version == "0.1.0-exp-80a6fbed752f") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -124,8 +124,8 @@ val verifyComposeMaterial3RuntimeAbi by tasks.registering {
                 .mapNotNull { it.moduleVersion }
             val shared = selected.filter { it.group == "dev.n2k02" && it.name in setOf("theme", "updater") }
                 .associate { it.name to it.version }
-            check(shared == mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-c34ddeea1260")) {
-                "$name resolved shared packages $shared; expected published theme $themeVersion and updater 0.1.0-exp-c34ddeea1260."
+            check(shared == mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-80a6fbed752f")) {
+                "$name resolved shared packages $shared; expected published theme $themeVersion and updater 0.1.0-exp-80a6fbed752f."
             }
             val versions = selected.filter { it.group == "androidx.compose.material3" && it.name in setOf("material3", "material3-android") }
             check(versions.any { it.name == "material3" } && versions.all { it.version == expected }) {
@@ -140,9 +140,9 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 
 // Immutable artifacts verified by the shared updater/core publication and independent readback.
 // Check original AAR bytes, not an AGP-transformed classes JAR, and enforce the resolved runtime graph.
-val verifiedThemeSha256 = "426a6b5dd71dda1f6a7221676200f83f42cdf63e02c12fad1928fc01744403e5"
-val verifiedUpdaterVersion = "0.1.0-exp-c34ddeea1260"
-val verifiedUpdaterSha256 = "54e84552dbb1dc94c08c0e51deb7ce790ce5b721b00e136792d73d21cf82ba94"
+val verifiedThemeSha256 = "75527b5f2e38dcea91fc9bb488ff1ae804a4cbf4864c128f920ca1780a99060f"
+val verifiedUpdaterVersion = "0.1.0-exp-80a6fbed752f"
+val verifiedUpdaterSha256 = "04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc"
 val verifiedNetworkCoreVersion = "0.1.0-exp-0da0bf8b156e"
 val verifiedNetworkCoreSha256 = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
 val verifySharedUpdateArtifacts = tasks.register("verifySharedUpdateArtifacts") {

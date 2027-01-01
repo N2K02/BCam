@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only the opaque Settings/Updates startup window follows the neutral dark root.
+         Theme.BCam remains translucent for camera entry and system dialogs. -->
+    <style name="Theme.BCam.Updates" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:windowBackground">#101010</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

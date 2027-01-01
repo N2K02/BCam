@@ -153,7 +153,7 @@ internal fun BCamMaterialScreen(
     }
     // Initialize private diagnostics for both SettingsActivity and UpdatesActivity entry paths.
     LaunchedEffect(activity) { AppLog.init(activity.applicationContext) }
-    // Match MRadio: the shared N2K02Theme owns system day/night and Material You colors.
+    // Shared dashboard owns neutral dark surfaces and system light appearance.
     dev.n2k02.theme.N2K02Theme {
       N2K02DashboardTheme(coolDarkPalette = true) {
         // The opaque Settings/Updates host uses a legacy DeviceDefault window.
@@ -165,6 +165,7 @@ internal fun BCamMaterialScreen(
                 .isAppearanceLightStatusBars = lightStatusIconsBackground
         }
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 // One host-owned header at every depth, matching mRadio settings.
                 TopAppBar(
@@ -195,12 +196,13 @@ internal fun BCamMaterialScreen(
                             style = MaterialTheme.typography.titleMedium)
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
+                        containerColor = if (lightStatusIconsBackground) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = if (lightStatusIconsBackground) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
                     ),
                 )
             },
             bottomBar = {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                NavigationBar(containerColor = if (lightStatusIconsBackground) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
                     NavigationBarItem(
                         selected = page == BCamPage.HOME,
                         onClick = { page = BCamPage.HOME },

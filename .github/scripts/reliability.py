@@ -6,6 +6,7 @@ import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+from neutral_screenshot import assert_neutral_dark
 
 
 def adb(*args, binary=False):
@@ -132,6 +133,7 @@ def ui_variant(pkg, out, labels):
         for label in labels:
             tap_target(pkg, label)  # Find, do not activate.
         screenshot(out, "dark-large-font")
+        assert_neutral_dark(out / "dark-large-font.png")
     finally:
         shell("settings " + ("delete system font_scale" if old_scale == "null" else "put system font_scale " + old_scale))
         shell("cmd uimode night no")
@@ -167,6 +169,15 @@ def settings_tour(pkg, out):
         shell("input keyevent BACK")  # dismiss the unchanged choice
         time.sleep(1)
         tap_target(pkg, "New file every", scroll=True)
+        shell("input keyevent BACK")
+        time.sleep(1.5)
+        tap("About & updates", scroll=True)
+        tap_target(pkg, "Experimental updates", scroll=True)
+        screenshot(out, prefix + "-updates")
+        if prefix.startswith("dark"):
+            for page in ("settings", "recording", "audio-files"):
+                assert_neutral_dark(out / (prefix + "-" + page + ".png"))
+            assert_neutral_dark(out / (prefix + "-updates.png"), require_group=False)
         tap("Home")
         tap_target(pkg, "Ready to record")
 
