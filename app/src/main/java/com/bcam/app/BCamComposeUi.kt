@@ -22,6 +22,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.BorderStroke
@@ -154,6 +156,14 @@ internal fun BCamMaterialScreen(
     // Match MRadio: the shared N2K02Theme owns system day/night and Material You colors.
     dev.n2k02.theme.N2K02Theme {
       N2K02DashboardTheme(coolDarkPalette = true) {
+        // The opaque Settings/Updates host uses a legacy DeviceDefault window.
+        // Match system icon appearance to the actual Compose background, without
+        // changing inset handling or the translucent camera launcher.
+        val lightStatusIconsBackground = MaterialTheme.colorScheme.background.luminance() > 0.5f
+        LaunchedEffect(activity, lightStatusIconsBackground) {
+            WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                .isAppearanceLightStatusBars = lightStatusIconsBackground
+        }
         Scaffold(
             topBar = {
                 // One host-owned header at every depth, matching mRadio settings.

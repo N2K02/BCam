@@ -33,4 +33,13 @@ class DashboardPresentationContractTest {
         assertTrue(gradle.contains("f49514f8d1e2e0577afd8ff29dd0026645ccf683a47d8cf51ed0befb343c660a"))
         assertTrue(gradle.contains("Triple(\"theme\", themeVersion, verifiedThemeSha256)"))
     }
+
+    @Test fun systemStatusIconsFollowOpaqueDashboardBackgroundOnly() {
+        val screen = source("BCamComposeUi.kt")
+        assertTrue(screen.contains("MaterialTheme.colorScheme.background.luminance() > 0.5f"))
+        assertTrue(screen.contains("LaunchedEffect(activity, lightStatusIconsBackground)"))
+        assertTrue(screen.contains(".isAppearanceLightStatusBars = lightStatusIconsBackground"))
+        assertFalse(source("MainActivity.kt").contains("isAppearanceLightStatusBars"))
+        assertFalse(screen.contains("enableEdgeToEdge("))
+    }
 }
