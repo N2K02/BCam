@@ -41,6 +41,20 @@ public final class NativeProbe extends Instrumentation {
             long[] plan=(long[])core.getMethod("plan",long.class,int.class,long.class).invoke(null,11L,3,1L);
             check(java.util.Arrays.equals(plan,new long[]{0L,4L,4L,8L,8L,11L}),"NetworkCore actual native range planner");
             Log.i("N2K02-NativeSmoke","Verified transitive NetworkCore native planner");
+            // Actual new updater JNI from the minified target APK, never the fixture.
+            Class<?> scanner=Class.forName("dev.n2k02.updater.NativeMetadataScanner",true,loader);
+            check(scanner.getClassLoader()==loader,"Updater target classloader");
+            java.lang.reflect.Method scan=scanner.getDeclaredMethod("nativeScan",String.class,int.class,java.nio.ByteBuffer.class);
+            scan.setAccessible(true);
+            java.nio.ByteBuffer offsets=java.nio.ByteBuffer.allocateDirect(800).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            check(((Integer)scan.invoke(null,"{}",0,offsets))==0,"Rust updater object scan");
+            String feed="[{},1,{\"x\":2}]";
+            check(((Integer)scan.invoke(null,feed,1,offsets))==2
+                && offsets.getInt(0)==1 && offsets.getInt(4)==3
+                && feed.substring(offsets.getInt(8),offsets.getInt(12)).equals("{\"x\":2}"),
+                "Rust updater array offsets");
+            check(((Integer)scan.invoke(null,"[{}",1,offsets))==-1,"Rust updater malformed scan");
+            Log.i("N2K02-NativeSmoke","Verified transitive Updater native metadata object/array/rejection");
             Log.i("N2K02-NativeSmoke","Native kernel loaded and validated");
             result.putString("stream","\nNATIVE_ASSERTIONS_PASSED\n");
             finish(Activity.RESULT_OK,result);

@@ -74,8 +74,9 @@ jobs:
           # Preserve the app's existing shipped ABI set (BCam intentionally filters some).
           app_abis=$(unzip -Z1 "$RUNNER_TEMP/native-test/app.apk" | awk -F/ '$1=="lib" && $3=="libn2k02_app_native.so" {print $2}' | sort -u)
           core_abis=$(unzip -Z1 "$RUNNER_TEMP/native-test/app.apk" | awk -F/ '$1=="lib" && $3=="libn2k02_network_jni.so" {print $2}' | sort -u)
-          test -n "$app_abis"; test "$app_abis" = "$core_abis"
-          printf 'Verified matched native app/NetworkCore ABIs: %s\n' "$core_abis"
+          updater_abis=$(unzip -Z1 "$RUNNER_TEMP/native-test/app.apk" | awk -F/ '$1=="lib" && $3=="libn2k02_updater_metadata.so" {print $2}' | sort -u)
+          test -n "$app_abis"; test "$app_abis" = "$core_abis"; test "$app_abis" = "$updater_abis"
+          printf 'Verified matched native app/NetworkCore/Updater ABIs: %s\n' "$core_abis"
           "$bt/zipalign" -c -P 16 4 "$RUNNER_TEMP/native-test/app.apk"
       - name: Enable hardware acceleration
         run: sudo chmod 666 /dev/kvm

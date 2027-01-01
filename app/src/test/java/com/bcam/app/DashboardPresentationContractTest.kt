@@ -28,9 +28,9 @@ class DashboardPresentationContractTest {
     @Test fun sharedDashboardUsesVerifiedThemeArtifact() {
         val gradle = listOf(File("app/build.gradle.kts"), File("build.gradle.kts"))
             .first { it.isFile }.readText()
-        assertTrue(gradle.contains("0.1.0-exp-05d6fd1ad0ba"))
+        assertTrue(gradle.contains("0.1.0-exp-3139415ce1d1"))
         assertTrue(gradle.contains("strictly(themeVersion)"))
-        assertTrue(gradle.contains("f49514f8d1e2e0577afd8ff29dd0026645ccf683a47d8cf51ed0befb343c660a"))
+        assertTrue(gradle.contains("426a6b5dd71dda1f6a7221676200f83f42cdf63e02c12fad1928fc01744403e5"))
         assertTrue(gradle.contains("Triple(\"theme\", themeVersion, verifiedThemeSha256)"))
     }
 

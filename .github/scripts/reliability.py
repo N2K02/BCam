@@ -92,20 +92,24 @@ def job(pkg, name):
     return any(re.match(r"\s*JOB #", line) and pkg + "/" in line and name in line for line in text.splitlines())
 
 
-def tap_target(pkg, label):
+def tap_target(pkg, label, scroll=False):
     deadline = time.monotonic() + 40
     while time.monotonic() < deadline:
         try:
             shell("rm -f /sdcard/reliability.xml; uiautomator dump /sdcard/reliability.xml")
             root = ET.fromstring(shell("cat /sdcard/reliability.xml"))
             hits = [n for n in root.iter("node") if n.get("package") == pkg
-                    and label in (n.get("text"), n.get("content-desc"))]
+                    and any((value or "").split("\n", 1)[0] == label
+                            for value in (n.get("text"), n.get("content-desc")))]
             if hits:
                 x1, y1, x2, y2 = map(int, re.findall(r"\d+", hits[-1].get("bounds")))
                 assert x2 > x1 and y2 > y1, "empty control"
                 return ((x1 + x2) // 2, (y1 + y2) // 2)
         except (subprocess.CalledProcessError, ET.ParseError):
             pass
+        if scroll:
+            width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm size"))[-1])
+            shell(f"input swipe {width // 2} {height * 3 // 4} {width // 2} {height // 3} 300")
         time.sleep(1)
     raise AssertionError("missing control " + label)
 
@@ -134,6 +138,50 @@ def ui_variant(pkg, out, labels):
         time.sleep(4)
         wait(lambda: focus() == pkg, "activity did not return after restoring settings", 45)
 
+
+def settings_tour(pkg, out):
+    """Use named controls on the real release, retaining both system theme variants."""
+    out = Path(out)
+    old_scale = shell("settings get system font_scale")
+    def tap(label, scroll=False):
+        x, y = tap_target(pkg, label, scroll=scroll)
+        shell(f"input tap {x} {y}")
+        time.sleep(1.5)
+    def tour(prefix):
+        tap("Settings")
+        tap_target(pkg, "General")
+        tap_target(pkg, "Recording")
+        screenshot(out, prefix + "-settings")
+        tap("Recording")
+        tap_target(pkg, "Resolution", scroll=True)
+        screenshot(out, prefix + "-recording")
+        # Verify the real Back route and the other settings group.
+        shell("input keyevent BACK")
+        time.sleep(1.5)
+        tap("Audio & files", scroll=True)
+        tap_target(pkg, "Sound")
+        screenshot(out, prefix + "-audio-files")
+        tap("Sound")
+        tap_target(pkg, "On")
+        tap_target(pkg, "Off")
+        shell("input keyevent BACK")  # dismiss the unchanged choice
+        time.sleep(1)
+        tap_target(pkg, "New file every", scroll=True)
+        tap("Home")
+        tap_target(pkg, "Ready to record")
+
+    try:
+        shell("cmd uimode night no")
+        time.sleep(4)
+        tour("light")
+        shell("cmd uimode night yes")
+        shell("settings put system font_scale 1.3")
+        time.sleep(5)
+        tour("dark-large")
+    finally:
+        shell("settings " + ("delete system font_scale" if old_scale == "null" else "put system font_scale " + old_scale))
+        shell("cmd uimode night no")
+        time.sleep(4)
 
 def quit_app(pkg, out, services=(), jobs=(), point=None, wake_check=False):
     """Tap the actual Quit affordance. Never force-stop to fake successful cleanup."""
@@ -174,7 +222,7 @@ def quit_app(pkg, out, services=(), jobs=(), point=None, wake_check=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("baseline", "quit", "ui"))
+    parser.add_argument("mode", choices=("baseline", "quit", "ui", "settings"))
     parser.add_argument("package")
     parser.add_argument("output", type=Path)
     parser.add_argument("--component")
@@ -187,5 +235,7 @@ if __name__ == "__main__":
         baseline(args.package, args.component, args.output, args.action)
     elif args.mode == "ui":
         ui_variant(args.package, args.output, args.label or ["Quit"])
+    elif args.mode == "settings":
+        settings_tour(args.package, args.output)
     else:
         quit_app(args.package, args.output, args.service, args.job)

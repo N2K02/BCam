@@ -38,6 +38,7 @@ adb shell am start -W -n "$PKG/.SettingsActivity" -a com.bcam.app.OPEN_HOME
 sleep 5; alive "Home"
 python3 .github/scripts/reliability.py baseline "$PKG" reliability --component "$PKG/.SettingsActivity" --action com.bcam.app.OPEN_HOME
 python3 .github/scripts/reliability.py ui "$PKG" reliability --label Quit --label "Start recording" --label "Ready to record"
+python3 .github/scripts/reliability.py settings "$PKG" reliability
 adb shell am start -W -n "$PKG/.MainActivity"
 sleep 15; alive "Recording"
 adb shell dumpsys activity services "$PKG" | grep -q "isForeground=true" || fail "The recorder did not start in the foreground"
