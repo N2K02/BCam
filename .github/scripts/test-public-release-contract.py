@@ -17,8 +17,8 @@ class PublicReleaseContract(unittest.TestCase):
     def test_runtime_uses_public_release_adapter(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
         versions = re.findall(r'\bimplementation\s*\(\s*"dev\.n2k02:updater:([^"]+)"\s*\)', build)
-        self.assertEqual(versions, ["0.1.0-exp-c34ddeea1260"])
-        self.assertIn("54e84552dbb1dc94c08c0e51deb7ce790ce5b721b00e136792d73d21cf82ba94", build)
+        self.assertEqual(versions, ["0.1.0-exp-80a6fbed752f"])
+        self.assertIn("04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc", build)
         self.assertIn("0.1.0-exp-0da0bf8b156e", build)
         self.assertIn("274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7", build)
         self.assertIn('dependsOn(verifySharedUpdateArtifacts)', build)
