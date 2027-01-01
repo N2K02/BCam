@@ -160,9 +160,12 @@ internal fun BCamMaterialScreen(
         // Match system icon appearance to the actual Compose background, without
         // changing inset handling or the translucent camera launcher.
         val lightStatusIconsBackground = MaterialTheme.colorScheme.background.luminance() > 0.5f
-        LaunchedEffect(activity, lightStatusIconsBackground) {
-            WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-                .isAppearanceLightStatusBars = lightStatusIconsBackground
+        val lightNavigationIconsBackground = MaterialTheme.colorScheme.surfaceContainer.luminance() > 0.5f
+        LaunchedEffect(activity, lightStatusIconsBackground, lightNavigationIconsBackground) {
+            WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+                this.isAppearanceLightStatusBars = lightStatusIconsBackground
+                this.isAppearanceLightNavigationBars = lightNavigationIconsBackground
+            }
         }
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,

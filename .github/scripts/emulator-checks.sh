@@ -3,6 +3,7 @@
 # minified release build (R8, like the published APK) records a real video.
 set -euo pipefail
 python3 .github/scripts/test_reliability.py
+python3 .github/scripts/test_system_palette.py
 PKG=com.bcam.app
 SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
 
@@ -44,6 +45,30 @@ sleep 15; alive "Recording"
 adb logcat -d -s BCam | grep -F "Native recording policy active" || fail "Real recording did not use native domain policy"
 adb shell dumpsys activity services "$PKG" | grep -q "isForeground=true" || fail "The recorder did not start in the foreground"
 adb shell dumpsys activity services "$PKG" | grep -q OverlayControlService || fail "The floating controls did not start"
+# The existing real recording and floating panel must survive both system
+# palette changes. No production markers or changed recorder settings.
+mkdir -p reliability
+for mode in no yes; do
+  adb shell cmd uimode night "$mode"
+  sleep 5
+  adb exec-out screencap -p > "reliability/overlay-system-$mode.png"
+  PKG="$PKG" MODE="$mode" PYTHONPATH=.github/scripts python3 - <<'PYCODE'
+import os,re,subprocess
+from pathlib import Path
+from neutral_screenshot import assert_region_color, platform_roles
+density=int(re.findall(r"\d+",subprocess.check_output(["adb","shell","wm","density"],text=True))[-1])/160
+path=Path("reliability")/f"overlay-system-{os.environ['MODE']}.png"
+roles=platform_roles(os.environ["PKG"])
+# Fresh overlay default 12dp,160dp; allow status-bar inset. Actual opaque
+# action icons must use system primary or contrast-safe shared on-surface.
+assert_region_color(path,(0,int(130*density),int(265*density),int(245*density)),
+                    [roles["primary"],roles["on_surface"],roles["on_surface_variant"]],minimum_pixels=20)
+PYCODE
+  alive "System palette while recording"
+  adb shell dumpsys activity services "$PKG" | grep -q OverlayControlService || fail "Floating controls stopped during palette change"
+done
+adb shell cmd uimode night no
+sleep 3
 # The camera's partial wake lock is necessary; only the display-only overlay
 # animation must stop. Two actual sleep/wake cycles also prove catch-up.
 blink_count() {

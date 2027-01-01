@@ -6,7 +6,7 @@ import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
-from neutral_screenshot import assert_neutral_dark
+from neutral_screenshot import assert_neutral_dark, assert_system_selected, platform_roles, two_system_palettes
 
 
 def adb(*args, binary=False):
@@ -126,6 +126,15 @@ def ui_variant(pkg, out, labels):
         for label in labels:
             tap_target(pkg, label)
         screenshot(out, "light-home")
+        assert_system_selected(out / "light-home.png", platform_roles(pkg))
+        def palette_capture(index):
+            shell(f"am start -W -n {pkg}/.SettingsActivity -a com.bcam.app.OPEN_HOME")
+            wait(lambda: focus()==pkg, "palette recreation lost BCam", 30)
+            tap_target(pkg,"Ready to record")
+            name=f"system-palette-{index}"
+            screenshot(out,name)
+            return out/(name+".png")
+        two_system_palettes(pkg,palette_capture)
         shell("cmd uimode night yes")
         shell("settings put system font_scale 1.3")
         time.sleep(5)
@@ -133,7 +142,7 @@ def ui_variant(pkg, out, labels):
         for label in labels:
             tap_target(pkg, label)  # Find, do not activate.
         screenshot(out, "dark-large-font")
-        assert_neutral_dark(out / "dark-large-font.png")
+        assert_neutral_dark(out / "dark-large-font.png", platform=platform_roles(pkg), require_selected=True)
     finally:
         shell("settings " + ("delete system font_scale" if old_scale == "null" else "put system font_scale " + old_scale))
         shell("cmd uimode night no")
@@ -174,10 +183,14 @@ def settings_tour(pkg, out):
         tap("About & updates", scroll=True)
         tap_target(pkg, "Experimental updates", scroll=True)
         screenshot(out, prefix + "-updates")
+        roles = platform_roles(pkg)
         if prefix.startswith("dark"):
             for page in ("settings", "recording", "audio-files"):
-                assert_neutral_dark(out / (prefix + "-" + page + ".png"))
-            assert_neutral_dark(out / (prefix + "-updates.png"), require_group=False)
+                assert_neutral_dark(out / (prefix + "-" + page + ".png"), platform=roles,
+                                    require_selected=True)
+            assert_neutral_dark(out / (prefix + "-updates.png"), require_group=False, platform=roles)
+        else:
+            assert_system_selected(out / (prefix + "-settings.png"), roles)
         tap("Home")
         tap_target(pkg, "Ready to record")
 

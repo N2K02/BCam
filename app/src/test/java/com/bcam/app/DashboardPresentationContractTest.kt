@@ -28,17 +28,19 @@ class DashboardPresentationContractTest {
     @Test fun sharedDashboardUsesVerifiedThemeArtifact() {
         val gradle = listOf(File("app/build.gradle.kts"), File("build.gradle.kts"))
             .first { it.isFile }.readText()
-        assertTrue(gradle.contains("0.1.0-exp-8e62557f2b5e"))
+        assertTrue(gradle.contains("0.1.0-exp-bbf520932885"))
         assertTrue(gradle.contains("strictly(themeVersion)"))
-        assertTrue(gradle.contains("75527b5f2e38dcea91fc9bb488ff1ae804a4cbf4864c128f920ca1780a99060f"))
+        assertTrue(gradle.contains("dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812"))
         assertTrue(gradle.contains("Triple(\"theme\", themeVersion, verifiedThemeSha256)"))
     }
 
     @Test fun systemStatusIconsFollowOpaqueDashboardBackgroundOnly() {
         val screen = source("BCamComposeUi.kt")
         assertTrue(screen.contains("MaterialTheme.colorScheme.background.luminance() > 0.5f"))
-        assertTrue(screen.contains("LaunchedEffect(activity, lightStatusIconsBackground)"))
+        assertTrue(screen.contains("LaunchedEffect(activity, lightStatusIconsBackground, lightNavigationIconsBackground)"))
         assertTrue(screen.contains(".isAppearanceLightStatusBars = lightStatusIconsBackground"))
+        assertTrue(screen.contains(".isAppearanceLightNavigationBars = lightNavigationIconsBackground"))
+        assertTrue(screen.contains("MaterialTheme.colorScheme.surfaceContainer.luminance() > 0.5f"))
         assertFalse(source("MainActivity.kt").contains("isAppearanceLightStatusBars"))
         assertFalse(screen.contains("enableEdgeToEdge("))
     }
