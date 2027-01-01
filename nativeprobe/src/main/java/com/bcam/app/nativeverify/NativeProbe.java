@@ -62,6 +62,20 @@ public final class NativeProbe extends Instrumentation {
         check(((Integer) method.invoke(null,pixels,out))==(int)(sum/6400),"brightness");
         for(int p:pixels){check(out.get()==(byte)(p>>16)&&out.get()==(byte)(p>>8)&&out.get()==(byte)p,"RGB tensor");}
         check(((Integer) method.invoke(null,new int[1],out))==-1,"malformed pixels");
+        java.lang.reflect.Method direct=bridge.getMethod("packBitmap",Object.class,java.nio.ByteBuffer.class);
+        android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(320,320,android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            for(int i=0;i<pixels.length;i++)pixels[i]|=0xff000000;
+            bitmap.setPixels(pixels,0,320,0,0,320,320);
+            int[] expectedPixels=new int[102400];bitmap.getPixels(expectedPixels,0,320,0,0,320,320);
+            java.nio.ByteBuffer expected=java.nio.ByteBuffer.allocateDirect(307200);out.rewind();
+            int fallback=(Integer)method.invoke(null,expectedPixels,expected);
+            check(((Integer)direct.invoke(null,bitmap,out))==fallback,"direct Bitmap brightness");
+            check(expected.equals(out),"direct Bitmap RGB parity");
+            bitmap.setPixel(0,0,0x80ff0000);
+            check(((Integer)direct.invoke(null,bitmap,out))==-1,"translucent bitmap uses original fallback");
+            check(((Integer)direct.invoke(null,bitmap,java.nio.ByteBuffer.allocateDirect(1)))==-1,"short tensor rejected");
+        } finally {bitmap.recycle();}
         java.lang.reflect.Method filter=bridge.getMethod("filterDetections",float[].class,float[].class,float.class,int.class,int[].class);
         int[] indices=new int[4];
         int count=(Integer)filter.invoke(null,new float[]{0f,Float.NaN,2.5f,3f},new float[]{.8f,.9f,.9f,.7f},4f,90,indices);

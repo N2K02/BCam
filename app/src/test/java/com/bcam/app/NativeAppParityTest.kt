@@ -20,6 +20,7 @@ class NativeAppParityTest {
         assertEquals(-1, NativeApp.packRgb(IntArray(1), input))
         assertEquals(-1, NativeApp.packRgb(pixels, java.nio.ByteBuffer.allocate(307200)))
         assertEquals(-1, NativeApp.packRgb(pixels, java.nio.ByteBuffer.allocateDirect(1)))
+        assertEquals(-1, NativeApp.packBitmap(null, input)) // Android-only fast path is optional
     }
     @Test fun nativeVideoRankingMatchesFallbackAcrossBoundedFrames() {
         if (java.lang.Boolean.getBoolean("n2k02.native.required")) assertTrue(NativeApp.AVAILABLE)

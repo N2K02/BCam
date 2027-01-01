@@ -132,3 +132,50 @@ mod ranking_tests {
         assert_eq!(rank_video(&[], &[], &[], &[], &mut out), Some(0));
     }
 }
+
+// AndroidBitmap's RGBA_8888 rows may include stride padding. Only opaque sRGB
+// is eligible for this fast path (Kotlin checks color space, we check all alpha).
+const SIDE: usize = 320;
+const ROW_RGBA: usize = SIDE * 4;
+const MAX_STRIDE: usize = 8192;
+fn pack_opaque_rgba(bytes: &[u8], stride: usize, out: &mut [u8]) -> Option<i32> {
+    if !(ROW_RGBA..=MAX_STRIDE).contains(&stride) || out.len() != PIXELS * 3 { return None; }
+    let needed = stride * (SIDE - 1) + ROW_RGBA;
+    if bytes.len() != needed { return None; }
+    let mut sum = 0u64;
+    for row in 0..SIDE {
+        let pixels = &bytes[row * stride..row * stride + ROW_RGBA];
+        let dest = &mut out[row * SIDE * 3..(row + 1) * SIDE * 3];
+        for (x, (p, d)) in pixels.chunks_exact(4).zip(dest.chunks_exact_mut(3)).enumerate() {
+            if p[3] != 255 { return None; } // fallback overwrites the entire tensor
+            let (r,g,b) = (p[0],p[1],p[2]);
+            d.copy_from_slice(&p[..3]);
+            if x % 16 == 0 { sum += (299*r as u64+587*g as u64+114*b as u64)/1000; }
+        }
+    }
+    Some((sum / (PIXELS / 16) as u64) as i32)
+}
+// SAFETY: Android C shim confirms exact width/height/format, nonoverlapping Java
+// Bitmap and direct ByteBuffer, and holds the bitmap lock until this call returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pack_bitmap_rgba(p: *const u8, n: usize, stride: usize, out: *mut u8, m: usize) -> i32 {
+    if p.is_null() || out.is_null() || !(ROW_RGBA..=MAX_STRIDE).contains(&stride) || n != stride * (SIDE - 1) + ROW_RGBA || m != PIXELS*3 { return -1; }
+    pack_opaque_rgba(unsafe {core::slice::from_raw_parts(p,n)},stride,unsafe {core::slice::from_raw_parts_mut(out,m)}).unwrap_or(-1)
+}
+#[cfg(test)]mod bitmap_tests {
+    use super::*;
+    #[test]fn padded_rgba_exactly_matches_original_argb(){
+        let stride=ROW_RGBA+28;let mut bytes=vec![0u8;stride*(SIDE-1)+ROW_RGBA];let mut pixels=vec![0i32;PIXELS];
+        let mut expected=vec![0u8;PIXELS*3];let mut actual=expected.clone();
+        for(i,p)in pixels.iter_mut().enumerate(){let v=(i as u32).wrapping_mul(0xff12a5ab)|0xff000000;*p=v as i32;let k=(i/SIDE)*stride+(i%SIDE)*4;bytes[k..k+4].copy_from_slice(&[(v>>16)as u8,(v>>8)as u8,v as u8,255]);}
+        assert_eq!(pack_opaque_rgba(&bytes,stride,&mut actual),pack(&pixels,&mut expected));assert_eq!(actual,expected);
+        bytes[3]=254;assert_eq!(pack_opaque_rgba(&bytes,stride,&mut actual),None);
+    }
+    #[test]fn malformed_dimensions_and_bounds(){
+        let mut out=vec![0;PIXELS*3];assert_eq!(pack_opaque_rgba(&[],ROW_RGBA,&mut out),None);
+        assert_eq!(pack_opaque_rgba(&[],usize::MAX,&mut out),None);
+        let pixels=vec![255;PIXELS*4];assert_eq!(pack_opaque_rgba(&pixels,ROW_RGBA,&mut out),Some(255));
+        assert_eq!(pack_opaque_rgba(&pixels,ROW_RGBA-1,&mut out),None);
+        assert_eq!(pack_opaque_rgba(&pixels,ROW_RGBA,&mut out[..10]),None);
+    }
+}

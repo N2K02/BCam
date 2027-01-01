@@ -37,3 +37,27 @@ JNIEXPORT jint JNICALL Java_com_bcam_app_NativeApp_rankVideo(JNIEnv *env,jclass 
  if(count>=0)(*env)->SetIntArrayRegion(env,out,0,count+1,result);
  return (*env)->ExceptionCheck(env)?-1:count;
 }
+
+#ifdef __ANDROID__
+#include <android/bitmap.h>
+extern int32_t pack_bitmap_rgba(const uint8_t*,size_t,size_t,uint8_t*,size_t);
+JNIEXPORT jint JNICALL Java_com_bcam_app_NativeApp_packBitmap(JNIEnv *env,jclass cls,jobject bitmap,jobject output) {
+ (void)cls;if(!bitmap||!output||(*env)->GetDirectBufferCapacity(env,output)!=307200)return -1;
+ uint8_t *out=(*env)->GetDirectBufferAddress(env,output);if(!out)return -1;
+ jclass bitmap_class=(*env)->FindClass(env,"android/graphics/Bitmap");
+ if(!bitmap_class)return -1;
+ jboolean is_bitmap=(*env)->IsInstanceOf(env,bitmap,bitmap_class);(*env)->DeleteLocalRef(env,bitmap_class);
+ if(!is_bitmap)return -1;
+ AndroidBitmapInfo info;
+ if(AndroidBitmap_getInfo(env,bitmap,&info)!=ANDROID_BITMAP_RESULT_SUCCESS||info.width!=320||info.height!=320||info.format!=ANDROID_BITMAP_FORMAT_RGBA_8888||info.stride<1280||info.stride>8192)return -1;
+ void *pixels=NULL;
+ if(AndroidBitmap_lockPixels(env,bitmap,&pixels)!=ANDROID_BITMAP_RESULT_SUCCESS)return -1;
+ jint result=pixels?pack_bitmap_rgba(pixels,(size_t)info.stride*319+1280,info.stride,out,307200):-1;
+ if(AndroidBitmap_unlockPixels(env,bitmap)!=ANDROID_BITMAP_RESULT_SUCCESS)return -1;
+ return (*env)->ExceptionCheck(env)?-1:result;
+}
+#else
+JNIEXPORT jint JNICALL Java_com_bcam_app_NativeApp_packBitmap(JNIEnv *env,jclass cls,jobject bitmap,jobject output) {
+ (void)env;(void)cls;(void)bitmap;(void)output;return -1;
+}
+#endif

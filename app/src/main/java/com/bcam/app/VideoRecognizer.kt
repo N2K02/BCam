@@ -37,7 +37,12 @@ internal class VideoRecognizer(context: Context) : AutoCloseable {
     )
     private val interpreter = Interpreter(modelBuffer, Interpreter.Options().setNumThreads(2))
     private val input = ByteBuffer.allocateDirect(SIDE * SIDE * 3).order(ByteOrder.nativeOrder())
-    private val pixels = IntArray(SIDE * SIDE)
+    // Only allocate the 400 KiB Java array for an unsupported bitmap/native fallback.
+    private val pixels by lazy { IntArray(SIDE * SIDE) }
+    internal var directTensorFrames = 0
+        private set
+    internal var fallbackTensorFrames = 0
+        private set
     // One recognizer runs serially on the tagging worker; keep tensor storage across frames.
     private val places = Array(1) { Array(RESULTS) { FloatArray(4) } }
     private val kinds = Array(1) { FloatArray(RESULTS) }
@@ -50,9 +55,23 @@ internal class VideoRecognizer(context: Context) : AutoCloseable {
     /** What is in [picture], and how bright it is. */
     fun look(picture: Bitmap): Pair<List<Seen>, Int> {
         val small = Bitmap.createScaledBitmap(picture, SIDE, SIDE, true)
-        try { small.getPixels(pixels, 0, SIDE, 0, 0, SIDE, SIDE) }
-        finally { if (small !== picture) small.recycle() }
-        val brightness = PixelPreparation.fill(pixels, input)
+        val brightness = try {
+            // getPixels converts to unpremultiplied sRGB. The direct path is equivalent only
+            // for sRGB RGBA_8888 with all alpha bytes opaque; Rust checks every alpha.
+            input.rewind()
+            val direct = if (small.config == Bitmap.Config.ARGB_8888 && small.colorSpace?.isSrgb == true && NativeApp.AVAILABLE) {
+                try { NativeApp.packBitmap(small, input) } catch (_: LinkageError) { -1 } catch (_: RuntimeException) { -1 }
+            } else -1
+            if (direct >= 0) {
+                directTensorFrames++
+                input.rewind()
+                direct
+            } else {
+                fallbackTensorFrames++
+                small.getPixels(pixels, 0, SIDE, 0, 0, SIDE, SIDE)
+                PixelPreparation.fill(pixels, input)
+            }
+        } finally { if (small !== picture) small.recycle() }
         // The interpreter overwrites all output tensors. Reset count defensively.
         count[0] = 0f
         interpreter.runForMultipleInputsOutputs(inputs, outputs)

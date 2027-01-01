@@ -37,7 +37,7 @@ for entry in "arm64-v8a:aarch64-linux-android:aarch64-linux-android" "armeabi-v7
  mkdir -p "$output/$abi"
  "$linker" -shared -fPIC -O2 -Wall -Wextra -Werror -fvisibility=hidden \
    -Wl,--gc-sections,-z,max-page-size=16384,-z,common-page-size=16384,--exclude-libs,ALL \
-   jni.c "target/$target/release/libapp_native.a" -llog -ldl -lm \
+   jni.c "target/$target/release/libapp_native.a" -llog -ldl -lm -ljnigraphics \
    -o "$output/$abi/libn2k02_app_native.so"
  "$bin/llvm-strip" --strip-unneeded "$output/$abi/libn2k02_app_native.so"
  "$bin/llvm-readelf" -lW "$output/$abi/libn2k02_app_native.so" | awk '$1=="LOAD" { seen++; if ($NF!="0x4000" && $NF!="0x10000") bad=1 } END { exit(!seen || bad) }'
