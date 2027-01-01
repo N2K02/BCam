@@ -11,6 +11,8 @@ import zlib
 
 DARK_ROLES = {16, 23, 28, 32, 37, 45, 54}
 GROUP_ROLES = {28, 32, 37, 45}
+# Android may composite a neutral system-navigation contrast scrim over the app.
+SYSTEM_CHROME_ROLES = {0, 41}
 def paeth(a, b, c):
     p = a + b - c
     da, db, dc = abs(p-a), abs(p-b), abs(p-c)
@@ -89,10 +91,11 @@ def validate_palette_samples(samples, require_group=True):
         if not total:
             raise AssertionError(f"No RGB sample in {band}")
         dominant, count = colors.most_common(1)[0]
-        # A harmless, black system bar can be included at the edges of the sample.
-        if not role(dominant, DARK_ROLES | {0}):
+        # System-generated black or gray contrast scrims are legal at the edges only.
+        roles = DARK_ROLES | SYSTEM_CHROME_ROLES if band != "body" else DARK_ROLES
+        if not role(dominant, roles):
             raise AssertionError(f"{band}: non-neutral dominant fill {dominant} ({count/total:.1%})")
-        neutral = sum(n for rgb,n in colors.items() if role(rgb,DARK_ROLES|{0}))/total
+        neutral = sum(n for rgb,n in colors.items() if role(rgb,roles))/total
         # Count broad saturated fills, not anti-aliased icons or muted semantic badges.
         large_chroma = [(rgb,n/total) for rgb,n in colors.items()
                         if max(rgb)-min(rgb)>16 and n/total>.05]

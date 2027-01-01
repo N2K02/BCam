@@ -72,9 +72,13 @@ class NeutralScreenshotTests(unittest.TestCase):
         samples = {
             "header": Counter({(23,23,23):90,(244,244,244):8,(24,169,91):2}),
             "body": Counter({(16,16,16):55,(28,28,28):32,(244,244,244):10,(24,169,91):3}),
-            "navigation": Counter({(23,23,23):65,(54,54,54):30,(244,244,244):5}),
+            "navigation": Counter({(32,32,32):51,(41,41,41):40,(54,54,54):4,(244,244,244):5}),
         }
         self.assertGreater(validate_palette_samples(samples)["root_fraction"],.5)
+        body_scrim={k:v.copy() for k,v in samples.items()}
+        body_scrim["body"]=Counter({(41,41,41):90,(16,16,16):10})
+        with self.assertRaises(AssertionError):
+            validate_palette_samples(body_scrim)
         for band in samples:
             changed={k:v.copy() for k,v in samples.items()}
             changed[band]=Counter({(13,17,31):90,(244,244,244):10})
