@@ -92,6 +92,8 @@ MODEL_MODE=$(adb logcat -d -s BCam | grep -o "Model buffer mode=mapped bytes=[0-
 echo "::notice title=Mapped model::$MODEL_MODE"
 
 alive "Recognising the video"
+RANK=$(adb logcat -d -s BCam | grep -o "Video tensor batch ranked natively" | tail -1)
+[ -n "$RANK" ] || fail "Real video scan did not use native tensor batch"
 echo "::notice title=Video recognition::$LOOK"
 adb shell am start -W -n "$PKG/.SettingsActivity"
 sleep 4; alive "Settings"

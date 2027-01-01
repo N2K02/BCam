@@ -61,3 +61,20 @@ JNIEXPORT jint JNICALL Java_com_bcam_app_NativeApp_packBitmap(JNIEnv *env,jclass
  (void)env;(void)cls;(void)bitmap;(void)output;return -1;
 }
 #endif
+
+extern int32_t rank_model_tensors(const float*,const float*,const float*,const int32_t*,size_t,const int32_t*,size_t,int32_t*);
+JNIEXPORT jint JNICALL Java_com_bcam_app_NativeApp_rankModelVideo(JNIEnv *env,jclass cls,jfloatArray kinds,jfloatArray scores,jfloatArray counts,jintArray brightness,jint frames,jintArray classes,jintArray out){
+ (void)cls;
+ if(!kinds||!scores||!counts||!brightness||!classes||!out||frames<0||frames>8||
+    (*env)->GetArrayLength(env,kinds)!=200||(*env)->GetArrayLength(env,scores)!=200||
+    (*env)->GetArrayLength(env,counts)!=8||(*env)->GetArrayLength(env,brightness)!=8||(*env)->GetArrayLength(env,out)!=5)return -1;
+ jsize n=(*env)->GetArrayLength(env,classes);if(n<=0||n>200)return -1;
+ jfloat k[200],s[200],c[8];jint b[8],ids[200],result[5]={0};
+ (*env)->GetFloatArrayRegion(env,kinds,0,200,k);(*env)->GetFloatArrayRegion(env,scores,0,200,s);
+ (*env)->GetFloatArrayRegion(env,counts,0,8,c);(*env)->GetIntArrayRegion(env,brightness,0,8,b);
+ (*env)->GetIntArrayRegion(env,classes,0,n,ids);
+ if((*env)->ExceptionCheck(env))return -1;
+ jint count=rank_model_tensors(k,s,c,b,(size_t)frames,ids,(size_t)n,result);
+ if(count>=0)(*env)->SetIntArrayRegion(env,out,0,count+1,result);
+ return (*env)->ExceptionCheck(env)?-1:count;
+}

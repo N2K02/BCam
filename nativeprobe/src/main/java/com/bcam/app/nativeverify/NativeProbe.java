@@ -94,6 +94,12 @@ public final class NativeProbe extends Instrumentation {
         int[] indices=new int[4];
         int count=(Integer)filter.invoke(null,new float[]{0f,Float.NaN,2.5f,3f},new float[]{.8f,.9f,.9f,.7f},4f,90,indices);
         check(count==2&&indices[0]==0&&indices[1]==3,"Native model-output sanitation");
+        java.lang.reflect.Method batch=bridge.getMethod("rankModelVideo",float[].class,float[].class,float[].class,int[].class,int.class,int[].class,int[].class);
+        float[] k=new float[200],s=new float[200],c=new float[8];
+        k[0]=2f;s[0]=.6f;c[0]=1f;k[25]=0f;s[25]=.7f;c[1]=1f;
+        int[] batchOut=new int[5];
+        check(((Integer)batch.invoke(null,k,s,c,new int[8],2,new int[]{0,-1,0},batchOut))==1 && batchOut[0]==1 && batchOut[1]==0,"native raw model tensor evidence");
+        check(((Integer)batch.invoke(null,k,s,c,new int[8],9,new int[]{0,-1,0},batchOut))==-1,"native raw tensors bound");
         java.lang.reflect.Method rank=bridge.getMethod("rankVideo",int[].class,float[].class,int[].class,int[].class,int[].class);
         int[] tags=new int[5];
         check(((Integer)rank.invoke(null,new int[]{7,1,7,3,1,9},new float[]{.55f,.9f,.6f,.9f,.6f,.71f},new int[]{4,2},new int[]{3,5,4,90},tags))==3 && java.util.Arrays.equals(java.util.Arrays.copyOf(tags,4),new int[]{1,1,3,9}),"Native full video evidence ranking and dark state");

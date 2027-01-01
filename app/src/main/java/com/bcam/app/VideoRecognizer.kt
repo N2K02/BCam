@@ -48,12 +48,12 @@ internal class VideoRecognizer(context: Context) : AutoCloseable {
     private val kinds = Array(1) { FloatArray(RESULTS) }
     private val certainty = Array(1) { FloatArray(RESULTS) }
     private val count = FloatArray(1)
-    private val accepted = IntArray(RESULTS)
+    private val batch = VideoTensorBatch(NAMES)
     private val inputs = arrayOf<Any>(input)
     private val outputs: Map<Int, Any> = mapOf(0 to places, 1 to kinds, 2 to certainty, 3 to count)
 
     /** What is in [picture], and how bright it is. */
-    fun look(picture: Bitmap): Pair<List<Seen>, Int> {
+    private fun sample(picture: Bitmap): Int {
         val small = Bitmap.createScaledBitmap(picture, SIDE, SIDE, true)
         val brightness = try {
             // getPixels converts to unpremultiplied sRGB. The direct path is equivalent only
@@ -75,12 +75,7 @@ internal class VideoRecognizer(context: Context) : AutoCloseable {
         // The interpreter overwrites all output tensors. Reset count defensively.
         count[0] = 0f
         interpreter.runForMultipleInputsOutputs(inputs, outputs)
-        val valid = DetectionOutputs.select(kinds[0], certainty[0], count[0], NAMES.size, accepted)
-        val seen = (0 until valid).mapNotNull { index ->
-            val i = accepted[index]
-            NAMES.getOrNull(kinds[0][i].toInt())?.takeIf(String::isNotEmpty)?.let { Seen(it, certainty[0][i]) }
-        }
-        return seen to brightness
+        return brightness
     }
 
     /** Looks at a few moments of the video. Null when it can't be opened. */
@@ -89,14 +84,23 @@ internal class VideoRecognizer(context: Context) : AutoCloseable {
         try {
             if (video.file != null) source.setDataSource(video.file.absolutePath) else source.setDataSource(context, video.uri)
             val duration = source.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null
-            val results = VideoScan.collect(VideoTagPolicy.moments(duration), stop) { at ->
+            batch.reset()
+            for (at in VideoTagPolicy.moments(duration)) {
+                if (stop()) return null
                 val option = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
                 val picture = if (Build.VERSION.SDK_INT >= 27) source.getScaledFrameAtTime(at * 1000, option, 640, 640)
                     else source.getFrameAtTime(at * 1000, option)
-                picture?.let { try { look(it) } finally { picture.recycle() } }
-            } ?: return null
-            if (results.isEmpty()) return null
-            return VideoTagPolicy.tags(results.map { it.first }, results.map { it.second })
+                if (picture != null) {
+                    try {
+                        val brightness = sample(picture)
+                        batch.append(kinds[0], certainty[0], count[0], brightness)
+                    } finally { picture.recycle() }
+                }
+                if (stop()) return null
+            }
+            val tags = batch.finish()
+            if (batch.rankedNatively) Log.i(TAG, "Video tensor batch ranked natively")
+            return tags
         } catch (error: Exception) {
             Log.w(TAG, "A video could not be looked at", error)
             return null

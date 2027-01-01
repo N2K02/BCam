@@ -179,3 +179,59 @@ pub unsafe extern "C" fn pack_bitmap_rgba(p: *const u8, n: usize, stride: usize,
         assert_eq!(pack_opaque_rgba(&pixels,ROW_RGBA,&mut out[..10]),None);
     }
 }
+
+// Validate all raw model tensors and map canonical class IDs in one bounded batch,
+// reusing the original stable per-frame evidence ranking implementation.
+fn rank_model_video(kinds:&[f32],scores:&[f32],counts:&[f32],brightness:&[i32],
+                    frames:usize,classes:&[i32],out:&mut[i32])->Option<usize>{
+    if kinds.len()!=TAG_BUDGET||scores.len()!=TAG_BUDGET||counts.len()!=8||brightness.len()!=8
+       ||frames>8||classes.is_empty()||classes.len()>TAG_BUDGET||out.len()!=5{return None;}
+    for &id in classes {
+        if id < -1 || id>=classes.len() as i32 || (id>=0&&classes[id as usize]!=id){return None;}
+    }
+    let mut ids=[0i32;TAG_BUDGET];
+    let mut accepted_scores=[0f32;TAG_BUDGET];
+    let mut accepted_counts=[0i32;8];
+    let mut indices=[0i32;25];
+    let mut used=0;
+    for frame in 0..frames {
+        let start=frame*25;
+        let n=detection_indices(&kinds[start..start+25],&scores[start..start+25],
+            counts[frame],classes.len() as i32,&mut indices)?;
+        for &index in &indices[..n] {
+            let i=start+index as usize;
+            let class=classes[kinds[i] as usize];
+            if class<0{continue;}
+            ids[used]=class;
+            accepted_scores[used]=scores[i];
+            used+=1;accepted_counts[frame]+=1;
+        }
+    }
+    rank_video(&ids[..used],&accepted_scores[..used],&accepted_counts[..frames],&brightness[..frames],out)
+}
+// SAFETY: JNI ensures exact sizes and uses six nonoverlapping bounded stack buffers.
+#[unsafe(no_mangle)]pub unsafe extern "C" fn rank_model_tensors(k:*const f32,s:*const f32,c:*const f32,b:*const i32,
+    frames:usize,classes:*const i32,n:usize,out:*mut i32)->i32{
+    if k.is_null()||s.is_null()||c.is_null()||b.is_null()||classes.is_null()||out.is_null()
+        ||frames>8||n==0||n>TAG_BUDGET{return -1;}
+    rank_model_video(unsafe{core::slice::from_raw_parts(k,TAG_BUDGET)},unsafe{core::slice::from_raw_parts(s,TAG_BUDGET)},
+        unsafe{core::slice::from_raw_parts(c,8)},unsafe{core::slice::from_raw_parts(b,8)},frames,
+        unsafe{core::slice::from_raw_parts(classes,n)},unsafe{core::slice::from_raw_parts_mut(out,5)}).map(|n|n as i32).unwrap_or(-1)
+}
+#[cfg(test)]mod tensor_batch_tests{
+    use super::*;
+    #[test]fn gaps_duplicates_bad_counts_and_reset(){
+        let mut k=[0f32;200];let mut s=[0f32;200];let mut c=[0f32;8];let mut b=[90;8];let mut out=[-1;5];
+        k[..5].copy_from_slice(&[0.,2.,1.,5.,f32::NAN]);s[..5].copy_from_slice(&[0.55,0.8,0.99,0.99,0.99]);
+        k[25..28].copy_from_slice(&[0.,3.,4.]);s[25..28].copy_from_slice(&[0.9,0.8,0.8]);
+        c[0]=5.;c[1]=3.;c[2]=25.5;b[..4].copy_from_slice(&[3,4,5,90]);
+        let classes=[0,-1,0,3,4];
+        assert_eq!(rank_model_video(&k,&s,&c,&b,4,&classes,&mut out),Some(3));
+        assert_eq!(&out[..4],&[1,0,3,4]);
+        assert_eq!(rank_model_video(&k,&s,&c,&b,1,&classes,&mut out),Some(1));
+        assert_eq!(out[1],0);
+        assert_eq!(rank_model_video(&k,&s,&c,&b,0,&classes,&mut out),Some(0));
+        assert_eq!(rank_model_video(&k,&s,&c,&b,9,&classes,&mut out),None);
+        assert_eq!(rank_model_video(&k,&s,&c,&b,1,&[1,0],&mut out),None);
+    }
+}
