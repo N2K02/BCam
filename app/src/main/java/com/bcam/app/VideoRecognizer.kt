@@ -49,6 +49,7 @@ internal class VideoRecognizer(context: Context) : AutoCloseable {
     private val certainty = Array(1) { FloatArray(RESULTS) }
     private val count = FloatArray(1)
     private val batch = VideoTensorBatch(NAMES)
+    private val singlePictureAccepted by lazy { IntArray(RESULTS) }
     private val inputs = arrayOf<Any>(input)
     private val outputs: Map<Int, Any> = mapOf(0 to places, 1 to kinds, 2 to certainty, 3 to count)
 
@@ -76,6 +77,18 @@ internal class VideoRecognizer(context: Context) : AutoCloseable {
         count[0] = 0f
         interpreter.runForMultipleInputsOutputs(inputs, outputs)
         return brightness
+    }
+
+    /** Single-picture diagnostics retain the original model-output contract.
+     * Video scans use the raw tensor batch, never this per-picture object path. */
+    fun look(picture: Bitmap): Pair<List<Seen>, Int> {
+        val brightness = sample(picture)
+        val valid = DetectionOutputs.select(kinds[0], certainty[0], count[0], NAMES.size, singlePictureAccepted)
+        val seen = (0 until valid).mapNotNull { index ->
+            val i = singlePictureAccepted[index]
+            NAMES.getOrNull(kinds[0][i].toInt())?.takeIf(String::isNotEmpty)?.let { Seen(it, certainty[0][i]) }
+        }
+        return seen to brightness
     }
 
     /** Looks at a few moments of the video. Null when it can't be opened. */
