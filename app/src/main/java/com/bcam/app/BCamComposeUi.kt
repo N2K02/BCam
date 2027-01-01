@@ -24,6 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import dev.n2k02.theme.N2K02DashboardTheme
 import dev.n2k02.updater.UpdateConfig
 import dev.n2k02.updater.UpdateInstallGuard
 import dev.n2k02.updater.hasPendingUpdate
@@ -150,6 +153,7 @@ internal fun BCamMaterialScreen(
     LaunchedEffect(activity) { AppLog.init(activity.applicationContext) }
     // Match MRadio: the shared N2K02Theme owns system day/night and Material You colors.
     dev.n2k02.theme.N2K02Theme {
+      N2K02DashboardTheme(coolDarkPalette = true) {
         Scaffold(
             topBar = {
                 // One host-owned header at every depth, matching mRadio settings.
@@ -326,30 +330,31 @@ internal fun BCamMaterialScreen(
             text = { Text("Picture, sound and file settings go back to their defaults.") },
             confirmButton = { TextButton(onClick = { change(VideoSettings(overlayEnabled = settings.overlayEnabled)); resetDialog = false }) { Text("Reset") } },
             dismissButton = { TextButton(onClick = { resetDialog = false }) { Text("Cancel") } })
+      }
     }
     LaunchedEffect(checkNow) { if (checkNow) BCamSharedUpdater.controller.check(manual = true) }
 }
 
 @Composable
 private fun SwitchRow(label: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().clickable { onChange(!checked) }) {
+    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth().clickable { onChange(!checked) }) {
         ListItem(headlineContent = { Text(label) }, supportingContent = { Text(detail) },
             trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
-            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer))
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow))
     }
 }
 
 @Composable
 private fun ChoiceRow(label: String, selected: String, options: List<String>, onSelect: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().clickable { expanded = true }) {
+    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth().clickable { expanded = true }) {
         Box {
             ListItem(headlineContent = { Text(label) },
                 supportingContent = { Text(selected, fontWeight = FontWeight.Medium) },
                 trailingContent = { Icon(Icons.Rounded.ArrowDropDown, null) },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer))
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow))
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { option ->
                     DropdownMenuItem(text = { Text(option) }, onClick = { onSelect(option); expanded = false })

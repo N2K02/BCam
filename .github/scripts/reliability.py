@@ -110,16 +110,23 @@ def tap_target(pkg, label):
     raise AssertionError("missing control " + label)
 
 
-def ui_variant(pkg, out, label):
+def ui_variant(pkg, out, labels):
     """Actual dark/large-font screenshot and accessible named control, then restore settings."""
     out = Path(out)
     old_scale = shell("settings get system font_scale")
     try:
+        shell("cmd uimode night no")
+        time.sleep(4)
+        wait(lambda: focus() == pkg, "activity left foreground in light mode", 45)
+        for label in labels:
+            tap_target(pkg, label)
+        screenshot(out, "light-home")
         shell("cmd uimode night yes")
         shell("settings put system font_scale 1.3")
         time.sleep(5)
         wait(lambda: focus() == pkg, "activity left foreground after configuration change", 45)
-        tap_target(pkg, label)  # Find, do not activate.
+        for label in labels:
+            tap_target(pkg, label)  # Find, do not activate.
         screenshot(out, "dark-large-font")
     finally:
         shell("settings " + ("delete system font_scale" if old_scale == "null" else "put system font_scale " + old_scale))
@@ -174,11 +181,11 @@ if __name__ == "__main__":
     parser.add_argument("--action")
     parser.add_argument("--service", action="append", default=[])
     parser.add_argument("--job", action="append", default=[])
-    parser.add_argument("--label", default="Quit")
+    parser.add_argument("--label", action="append", default=[])
     args = parser.parse_args()
     if args.mode == "baseline":
         baseline(args.package, args.component, args.output, args.action)
     elif args.mode == "ui":
-        ui_variant(args.package, args.output, args.label)
+        ui_variant(args.package, args.output, args.label or ["Quit"])
     else:
         quit_app(args.package, args.output, args.service, args.job)
