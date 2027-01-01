@@ -41,6 +41,7 @@ python3 .github/scripts/reliability.py ui "$PKG" reliability --label Quit --labe
 python3 .github/scripts/reliability.py settings "$PKG" reliability
 adb shell am start -W -n "$PKG/.MainActivity"
 sleep 15; alive "Recording"
+adb logcat -d -s BCam | grep -F "Native recording policy active" || fail "Real recording did not use native domain policy"
 adb shell dumpsys activity services "$PKG" | grep -q "isForeground=true" || fail "The recorder did not start in the foreground"
 adb shell dumpsys activity services "$PKG" | grep -q OverlayControlService || fail "The floating controls did not start"
 # The camera's partial wake lock is necessary; only the display-only overlay

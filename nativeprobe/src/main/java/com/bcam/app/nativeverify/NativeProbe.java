@@ -94,6 +94,14 @@ public final class NativeProbe extends Instrumentation {
         int[] indices=new int[4];
         int count=(Integer)filter.invoke(null,new float[]{0f,Float.NaN,2.5f,3f},new float[]{.8f,.9f,.9f,.7f},4f,90,indices);
         check(count==2&&indices[0]==0&&indices[1]==3,"Native model-output sanitation");
+        java.lang.reflect.Method plan=bridge.getMethod("recordPlan",long.class,long.class,int.class,boolean.class,boolean.class,int.class);
+        check(((Integer)plan.invoke(null,299000000L,8000000L,1,true,false,6))==9,"recording storage precedence");
+        check(((Integer)plan.invoke(null,900000000L,8000000L,80,true,false,0))==0,"recording normal");
+        check(((Long)bridge.getMethod("recordRemaining",long.class,int.class,long.class).invoke(null,10L,1,60010L))==0,"recording deadline");
+        check(((Long)bridge.getMethod("recordSegment",long.class,int.class).invoke(null,Long.MAX_VALUE,Integer.MAX_VALUE))==3900000000L,"recording segment bound");
+        check(((Long)bridge.getMethod("recordStorage",long.class,long.class).invoke(null,900000000L,8000000L))==600000L,"recording storage estimate");
+        check(((Integer)bridge.getMethod("recordBitrate",int.class,int.class,int.class,int.class,boolean.class).invoke(null,1920,1080,30,1,true))==4976640,"encoder bitrate");
+        check(((Long)bridge.getMethod("recordQuality",int.class,int.class,int.class,int.class).invoke(null,2160,60,2,1))==((1080L<<32)|(30L<<16)),"encoder shape");
         java.lang.reflect.Method batch=bridge.getMethod("rankModelVideo",float[].class,float[].class,float[].class,int[].class,int.class,int[].class,int[].class);
         float[] k=new float[200],s=new float[200],c=new float[8];
         k[0]=2f;s[0]=.6f;c[0]=1f;k[25]=0f;s[25]=.7f;c[1]=1f;

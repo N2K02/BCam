@@ -7,6 +7,46 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 class PublicReleaseContract(unittest.TestCase):
+    def test_curated_release_notes_are_bounded_and_shared_by_both_channels(self):
+        import subprocess
+        import release_notes
+        source = (ROOT / "RELEASE_NOTES.md").read_bytes()
+        validated = release_notes.validate(source, "Experimental")
+        stable = release_notes.validate(source, "Stable")
+        self.assertNotEqual(validated, stable)
+        self.assertNotIn("## Stable", validated)
+        self.assertNotIn("## Experimental", stable)
+        self.assertGreaterEqual(len(validated.splitlines()), 3)
+        build = (ROOT / ".github/workflows/build.yml").read_text()
+        self.assertIn("python3 .github/scripts/release_notes.py RELEASE_NOTES.md", build)
+        self.assertIn("What's new", build)
+        self.assertNotIn("git log", build)
+        result = subprocess.run(["python3", str(ROOT / ".github/scripts/release_notes.py"),
+                                 str(ROOT / "RELEASE_NOTES.md"), "Experimental"], capture_output=True, text=True, check=True)
+        self.assertEqual(validated, result.stdout.rstrip("\n"))
+        for bad in (b"", b"- Fixed: only one", b"- raw commit\n- raw commit\n- raw commit",
+                    b"- Fixed: A\n- Improved: B\n- Fixed: A",
+                    b"- Fixed: A\n- Improved: B\n- Changed: \x00",
+                    b"- Added: " + b"a"*4097,
+                    source.replace(b"## Experimental", b"## Unknown"),
+                    source.replace(b"## Stable", b"## Experimental"),
+                    source.replace(b"- Changed:", b"- ") ):
+            with self.assertRaises(ValueError):
+                release_notes.validate(bad, "Stable")
+
+    def test_valid_other_channel_cannot_hide_invalid_bullets(self):
+        import release_notes
+        good = b"- Fixed: A\n- Improved: B\n- Changed: C"
+        def both(experimental, stable):
+            return b"## Experimental\n"+experimental+b"\n\n## Stable\n"+stable
+        for invalid in (b"- Fixed: A", b"- Fixed: A\n- Improved: B\n- Fixed: A",
+                        b"- Fixed: A\n- Improved: B\n- Changed: \x00",
+                        b"- Fixed: A\n- Improved: B\n- Added: "+b"a"*221,
+                        b"\n".join(b"- Fixed: "+str(i).encode() for i in range(9))):
+            for a,b in ((good,invalid),(invalid,good)):
+                with self.assertRaises(ValueError):
+                    release_notes.validate(both(a,b),"Experimental")
+
     def test_token_free_source(self):
         for p in (ROOT / '.github/workflows').glob('*.yml'):
             source = p.read_text()

@@ -21,10 +21,17 @@ internal object AutoQualityPolicy {
         else -> Level.CHOSEN
     }
 
-    fun apply(chosen: VideoSettings, level: Level): VideoSettings = when (level) {
+    fun apply(chosen: VideoSettings, level: Level, native: Boolean = true): VideoSettings {
+        if (level == Level.CHOSEN) return chosen
+        if (native && NativeApp.AVAILABLE) {
+            val packed = try { NativeApp.recordQuality(chosen.resolution,chosen.fps,chosen.quality,level.ordinal) } catch (_: LinkageError) { -1L }
+            if (packed >= 0) return chosen.copy(resolution=(packed ushr 32).toInt(),fps=((packed ushr 16) and 0xffff).toInt(),quality=(packed and 0xffff).toInt())
+        }
+        return when (level) {
         Level.CHOSEN -> chosen
         Level.LIGHTER -> chosen.copy(resolution = minOf(chosen.resolution, 1080), fps = minOf(chosen.fps, 30), quality = 0)
         Level.LIGHTEST -> chosen.copy(resolution = 720, fps = minOf(chosen.fps, 24), quality = 0)
+        }
     }
 
     /** The settings to go on with, or null when nothing changes. Never back up in the same recording: that would make it jump. */

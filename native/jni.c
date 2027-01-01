@@ -78,3 +78,27 @@ JNIEXPORT jint JNICALL Java_com_bcam_app_NativeApp_rankModelVideo(JNIEnv *env,jc
  if(count>=0)(*env)->SetIntArrayRegion(env,out,0,count+1,result);
  return (*env)->ExceptionCheck(env)?-1:count;
 }
+
+extern int32_t record_plan(int64_t,int64_t,int32_t,int32_t,int32_t,int32_t);
+extern int64_t record_storage(int64_t,int64_t),record_remaining(int64_t,int32_t,int64_t),record_segment(int64_t,int32_t);
+JNIEXPORT jint JNICALL Java_com_bcam_app_NativeApp_recordPlan(JNIEnv *env,jclass c,jlong free,jlong bits,jint battery,jboolean present,jboolean plugged,jint heat){
+ (void)env;(void)c;return record_plan(free,bits,battery,present,plugged,heat);
+}
+JNIEXPORT jlong JNICALL Java_com_bcam_app_NativeApp_recordStorage(JNIEnv *env,jclass c,jlong free,jlong bits){
+ (void)env;(void)c;return record_storage(free,bits);
+}
+JNIEXPORT jlong JNICALL Java_com_bcam_app_NativeApp_recordRemaining(JNIEnv *env,jclass c,jlong start,jint minutes,jlong now){
+ (void)env;(void)c;return record_remaining(start,minutes,now);
+}
+JNIEXPORT jlong JNICALL Java_com_bcam_app_NativeApp_recordSegment(JNIEnv *env,jclass c,jlong bits,jint minutes){
+ (void)env;(void)c;return record_segment(bits,minutes);
+}
+
+extern int32_t record_bitrate(int32_t,int32_t,int32_t,int32_t,int32_t);
+extern int64_t record_quality(int32_t,int32_t,int32_t,int32_t);
+JNIEXPORT jint JNICALL Java_com_bcam_app_NativeApp_recordBitrate(JNIEnv *env,jclass c,jint w,jint h,jint fps,jint quality,jboolean hevc){
+    (void)env;(void)c;return record_bitrate(w,h,fps,quality,hevc);
+}
+JNIEXPORT jlong JNICALL Java_com_bcam_app_NativeApp_recordQuality(JNIEnv *env,jclass c,jint resolution,jint fps,jint quality,jint level){
+    (void)env;(void)c;return record_quality(resolution,fps,quality,level);
+}

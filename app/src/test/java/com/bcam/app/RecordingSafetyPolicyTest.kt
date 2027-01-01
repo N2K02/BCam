@@ -46,4 +46,28 @@ class RecordingSafetyPolicyTest {
             VideoSettings().expectedBitsPerSecond() - quiet.expectedBitsPerSecond())
         assertEquals(quiet.expectedBitsPerSecond() / 8 * 1800, quiet.estimatedPartBytes(true))
     }
+    @org.junit.Test fun nativePlanMatchesPortableAndHandlesOverflow() {
+        if (java.lang.Boolean.getBoolean("n2k02.native.required")) org.junit.Assert.assertTrue(NativeApp.AVAILABLE)
+        val random = java.util.Random(77)
+        repeat(10000) {
+            val free=if(it%37==0) Long.MIN_VALUE else if(it%43==0) Long.MAX_VALUE else random.nextLong().ushr(30)
+            val bits=if(it%19==0) Long.MAX_VALUE else random.nextInt(100_000_000).toLong()
+            val battery=random.nextInt(101).takeIf { it!=100 }
+            val plugged=random.nextBoolean()
+            val heat=random.nextInt(8)
+            org.junit.Assert.assertEquals(RecordingSafetyPolicy.plan(free,bits,battery,plugged,heat,false),
+                RecordingSafetyPolicy.plan(free,bits,battery,plugged,heat).copy(nativeUsed = false))
+            org.junit.Assert.assertEquals(RecordingSafetyPolicy.remainingMs(free,bits,false),RecordingSafetyPolicy.remainingMs(free,bits))
+            org.junit.Assert.assertEquals(RecordingSafetyPolicy.segmentBytes(bits,5,false),RecordingSafetyPolicy.segmentBytes(bits,5))
+        }
+        org.junit.Assert.assertEquals(RecordingSessionLimit(Long.MAX_VALUE-20,1,false).remainingMs(Long.MAX_VALUE-10),
+            RecordingSessionLimit(Long.MAX_VALUE-20,1).remainingMs(Long.MAX_VALUE-10))
+    }
+    @org.junit.Test fun encoderPolicyNativeParity() {
+        for(resolution in VideoSettings.RESOLUTIONS) for(fps in VideoSettings.FPS_OPTIONS) for(quality in 0..2) {
+            val settings=VideoSettings(resolution=resolution,fps=fps,quality=quality)
+            for(level in AutoQualityPolicy.Level.entries) org.junit.Assert.assertEquals(AutoQualityPolicy.apply(settings,level,false),AutoQualityPolicy.apply(settings,level))
+            for(hevc in listOf(true,false)) org.junit.Assert.assertEquals(settings.videoBitrate(resolution*16/9,resolution,fps,hevc,false),settings.videoBitrate(resolution*16/9,resolution,fps,hevc))
+        }
+    }
 }

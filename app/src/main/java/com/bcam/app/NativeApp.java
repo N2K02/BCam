@@ -13,4 +13,10 @@ public final class NativeApp {
     public static native int rankModelVideo(float[] kinds, float[] scores, float[] counts, int[] brightness, int frames, int[] classes, int[] result);
     public static native int rankVideo(int[] ids, float[] scores, int[] counts, int[] brightness, int[] result);
     public static native int filterDetections(float[] kinds, float[] scores, float count, int classes, int[] out);
+    public static native int recordPlan(long freeBytes, long bits, int battery, boolean present, boolean plugged, int heat);
+    public static native long recordStorage(long freeBytes, long bits);
+    public static native long recordRemaining(long start, int minutes, long now);
+    public static native int recordBitrate(int width, int height, int fps, int quality, boolean hevc);
+    public static native long recordQuality(int resolution, int fps, int quality, int level);
+    public static native long recordSegment(long bits, int minutes);
 }

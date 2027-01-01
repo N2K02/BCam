@@ -235,3 +235,78 @@ fn rank_model_video(kinds:&[f32],scores:&[f32],counts:&[f32],brightness:&[i32],
         assert_eq!(rank_model_video(&k,&s,&c,&b,1,&[1,0],&mut out),None);
     }
 }
+
+// Recorder domain policy. Android owns recorder/camera actions, timers and phone readings.
+fn reserve(bits: i64) -> i64 {300_000_000.max((bits.max(0)/8).saturating_mul(90))}
+fn storage_ms(free: i64, bits: i64) -> i64 {
+    if bits<=0 {0} else { (free.saturating_sub(reserve(bits)).max(0)/(bits/8).max(1)).saturating_mul(1000) }
+}
+fn recording_plan(free:i64,bits:i64,battery:i32,has_battery:bool,plugged:bool,heat:i32)->i32 {
+    let stop=if free<reserve(bits){1}else if has_battery&&!plugged&&battery<=5{2}else if heat>=5{3}else{0};
+    let quality=if heat>=4{2}else if heat>=3||(has_battery&&!plugged&&battery<=15)||storage_ms(free,bits)<600_000{1}else{0};
+    stop | (quality<<2)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn record_plan(free:i64,bits:i64,battery:i32,has_battery:i32,plugged:i32,heat:i32)->i32 {
+    if !(0..=1).contains(&has_battery)||!(0..=1).contains(&plugged) {return -1}
+    recording_plan(free,bits,battery,has_battery==1,plugged==1,heat)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn record_storage(free:i64,bits:i64)->i64{storage_ms(free,bits)}
+#[unsafe(no_mangle)]
+pub extern "C" fn record_remaining(start:i64,minutes:i32,now:i64)->i64 {
+    if minutes<=0{return -1}
+    start.saturating_add(i64::from(minutes)*60_000).saturating_sub(now).max(0)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn record_segment(bits:i64,minutes:i32)->i64 {
+    (bits/8).saturating_mul(i64::from(minutes)).saturating_mul(60).clamp(50_000_000,3_900_000_000)
+}
+#[cfg(test)]
+mod recording_policy_tests {
+    use super::*;
+    #[test]fn precedence_and_quality(){
+        assert_eq!(recording_plan(299_000_000,8_000_000,1,true,false,6),9);
+        assert_eq!(recording_plan(900_000_000,8_000_000,5,true,false,2),6);
+        assert_eq!(recording_plan(900_000_000,8_000_000,10,true,true,5),11);
+        assert_eq!(recording_plan(900_000_000,8_000_000,0,false,false,0),0);
+        assert_eq!(recording_plan(899_999_999,8_000_000,80,true,false,0),4);
+    }
+    #[test]fn limits_and_saturation(){
+        assert_eq!(storage_ms(900_000_000,8_000_000),600_000);
+        assert_eq!(storage_ms(i64::MIN,i64::MAX),0);
+        assert_eq!(storage_ms(i64::MAX,1),i64::MAX);
+        assert_eq!(record_remaining(10,0,20),-1);
+        assert_eq!(record_remaining(10,1,60010),0);
+        assert_eq!(record_remaining(i64::MAX-20,1,i64::MAX-10),10);
+        assert_eq!(record_segment(8_000_000,1),60_000_000);
+        assert_eq!(record_segment(i64::MAX,i32::MAX),3_900_000_000);
+    }
+}
+
+// Encoder policy uses the exact original ordered integer/floating calculation.
+// Reject impossible vendor dimensions rather than silently changing their arithmetic.
+#[unsafe(no_mangle)]
+pub extern "C" fn record_bitrate(width:i32,height:i32,fps:i32,quality:i32,hevc:i32)->i32 {
+    if !(1..=16384).contains(&width)||!(1..=16384).contains(&height)||!(1..=240).contains(&fps)||!(0..=1).contains(&hevc){return -1}
+    let bpp=match (quality,hevc){(0,1)=>0.05,(0,0)=>0.09,(2,1)=>0.12,(2,0)=>0.20,(_,1)=>0.08,_=>0.14};
+    (((i64::from(width)*i64::from(height)*i64::from(fps)) as f64*bpp) as i64).clamp(1_000_000,100_000_000) as i32
+}
+/// Packs a validated resolution, fps and quality. Negative means portable fallback.
+#[unsafe(no_mangle)]
+pub extern "C" fn record_quality(resolution:i32,fps:i32,quality:i32,level:i32)->i64 {
+    if !(1..=16384).contains(&resolution)||!(1..=240).contains(&fps)||!(0..=2).contains(&quality)||!(0..=2).contains(&level){return -1}
+    let (r,f,q)=match level{0=>(resolution,fps,quality),1=>(resolution.min(1080),fps.min(30),0),_=>(720,fps.min(24),0)};
+    (i64::from(r)<<32)|(i64::from(f)<<16)|i64::from(q)
+}
+#[cfg(test)]mod encoding_policy_tests{
+    use super::*;
+    #[test]fn bitrate_bounds_and_lighter_shape(){
+        assert_eq!(record_bitrate(1920,1080,30,1,1),4_976_640);
+        assert_eq!(record_bitrate(1,1,1,1,1),1_000_000);
+        assert_eq!(record_bitrate(16384,16384,240,2,0),100_000_000);
+        assert_eq!(record_bitrate(-1,1080,30,1,1),-1);
+        assert_eq!(record_quality(2160,60,2,1),(1080<<32)|(30<<16));
+        assert_eq!(record_quality(2160,60,2,2),(720<<32)|(24<<16));
+    }
+}
