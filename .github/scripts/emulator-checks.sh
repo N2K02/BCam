@@ -32,6 +32,11 @@ keytool -genkeypair -keystore "$RUNNER_TEMP/check.jks" -storepass checkcheck -al
 adb root >/dev/null; sleep 3; adb wait-for-device
 adb uninstall "$PKG" >/dev/null 2>&1 || true
 adb install -g "$RUNNER_TEMP/release-check.apk"
+# Manual updater only: no inherited Shizuku authorization, recording's
+# previously declared notification consent remains unchanged.
+permissions=$(adb shell dumpsys package "$PKG")
+! grep -q 'moe.shizuku.manager.permission.API_V23' <<< "$permissions" || fail "Unexpected Shizuku permission in manual host"
+grep -q 'android.permission.POST_NOTIFICATIONS' <<< "$permissions" || fail "Recording's existing notification permission disappeared"
 adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 adb logcat -c; adb logcat -b crash -c
 
