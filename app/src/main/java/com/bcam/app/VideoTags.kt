@@ -51,7 +51,28 @@ internal object VideoTagPolicy {
     }
 
     /** A thing counts when it is seen twice, or once beyond doubt. */
-    fun tags(pictures: List<List<Seen>>, brightness: List<Int>): VideoTags {
+    fun tags(pictures: List<List<Seen>>, brightness: List<Int>, native: Boolean = true): VideoTags {
+        // One bounded post-processing batch per video, not a JNI call per model result.
+        if (native && NativeApp.AVAILABLE && pictures.size <= PICTURES && brightness.size <= PICTURES &&
+            pictures.all { it.size <= 25 }) {
+            val names = LinkedHashMap<String, Int>()
+            val counts = IntArray(pictures.size) { pictures[it].size }
+            val ids = IntArray(counts.sum())
+            val scores = FloatArray(ids.size)
+            var index = 0
+            for (picture in pictures) for (seen in picture) {
+                ids[index] = names.getOrPut(seen.name) { names.size }
+                scores[index++] = seen.certainty
+            }
+            val result = IntArray(5)
+            val count = try { NativeApp.rankVideo(ids, scores, counts, brightness.toIntArray(), result) }
+                catch (_: LinkageError) { -1 }
+            if (count in 0..MAX_TAGS && result[0] in 0..1 &&
+                (1..count).all { result[it] in 0 until names.size }) {
+                val labels = names.keys.toList()
+                return VideoTags((1..count).map { labels[result[it]] }, result[0] == 1)
+            }
+        }
         val best = pictures.flatMap { picture ->
             picture.filter { it.certainty.isFinite() && it.certainty in LIKELY..1f }.groupBy { it.name }.map { (name, seen) -> Seen(name, seen.maxOf { it.certainty }) }
         }.groupBy { it.name }

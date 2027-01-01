@@ -23,3 +23,17 @@ JNIEXPORT jint JNICALL Java_com_bcam_app_NativeApp_filterDetections(JNIEnv *env,
  if(result>0)(*env)->SetIntArrayRegion(env,out,0,result,indices);
  return (*env)->ExceptionCheck(env)?-1:result;
 }
+
+extern int32_t rank_video_tags(const int32_t*,const float*,size_t,const int32_t*,size_t,const int32_t*,size_t,int32_t*);
+JNIEXPORT jint JNICALL Java_com_bcam_app_NativeApp_rankVideo(JNIEnv *env,jclass cls,jintArray ids,jfloatArray scores,jintArray counts,jintArray brightness,jintArray out) {
+ (void)cls; if(!ids||!scores||!counts||!brightness||!out)return -1;
+ jsize n=(*env)->GetArrayLength(env,ids),f=(*env)->GetArrayLength(env,counts),b=(*env)->GetArrayLength(env,brightness);
+ if(n<0||n>200||f<0||f>8||b<0||b>8||(*env)->GetArrayLength(env,scores)!=n||(*env)->GetArrayLength(env,out)!=5)return -1;
+ jint k[200],c[8],l[8],result[5]={0}; jfloat s[200];
+ (*env)->GetIntArrayRegion(env,ids,0,n,k);(*env)->GetFloatArrayRegion(env,scores,0,n,s);
+ (*env)->GetIntArrayRegion(env,counts,0,f,c);(*env)->GetIntArrayRegion(env,brightness,0,b,l);
+ if((*env)->ExceptionCheck(env))return -1;
+ jint count=rank_video_tags(k,s,(size_t)n,c,(size_t)f,l,(size_t)b,result);
+ if(count>=0)(*env)->SetIntArrayRegion(env,out,0,count+1,result);
+ return (*env)->ExceptionCheck(env)?-1:count;
+}

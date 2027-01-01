@@ -56,3 +56,79 @@ pub unsafe extern "C" fn detection_filter(k:*const f32,s:*const f32,n:usize,coun
 #[cfg(test)]mod detection_tests {use super::*;
 #[test]fn malformed_is_not_a_person(){let k=[0.0,f32::NAN,2.5,3.0,4.0,5.0,200.0,6.0];let s=[0.8,0.9,0.8,f32::INFINITY,1.1,-0.2,0.7,0.6];let mut out=[-1;8];assert_eq!(detection_indices(&k,&s,8.0,90,&mut out),Some(2));assert_eq!(&out[..2],&[0,7]);assert_eq!(detection_indices(&k,&s,f32::NAN,90,&mut out),Some(0));assert_eq!(detection_indices(&k,&s,8.5,90,&mut out),Some(0));assert_eq!(detection_indices(&k,&s,8.0,90,&mut out[..2]),None);}
 }
+
+// Fixed model budget, stable tie order identical to the first accepted label in Kotlin.
+const TAG_BUDGET: usize = 8 * 25;
+fn rank_video(ids: &[i32], scores: &[f32], counts: &[i32], brightness: &[i32], out: &mut [i32]) -> Option<usize> {
+    if ids.len() > TAG_BUDGET || scores.len() != ids.len() || counts.len() > 8 || brightness.len() > 8 || out.len() != 5 { return None; }
+    let mut total = 0usize;
+    for &count in counts {
+        if !(0..=25).contains(&count) { return None; }
+        total += count as usize;
+    }
+    if total != ids.len() || ids.iter().any(|&id| !(0..TAG_BUDGET as i32).contains(&id)) { return None; }
+    let mut order = [0usize; TAG_BUDGET];
+    let mut used = 0usize;
+    let mut appearances = [0u8; TAG_BUDGET];
+    let mut sums = [0f64; TAG_BUDGET];
+    let mut certain = [false; TAG_BUDGET];
+    let mut offset = 0usize;
+    for &count in counts {
+        let mut max = [0f32; TAG_BUDGET];
+        let mut frame = [0usize; 25];
+        let mut frame_len = 0usize;
+        for i in offset..offset + count as usize {
+            let score = scores[i];
+            if !score.is_finite() || !(0.5..=1.0).contains(&score) { continue; }
+            let id = ids[i] as usize;
+            if max[id] == 0.0 { frame[frame_len] = id; frame_len += 1; }
+            max[id] = max[id].max(score);
+        }
+        for &id in &frame[..frame_len] {
+            if appearances[id] == 0 { order[used] = id; used += 1; }
+            appearances[id] += 1;
+            sums[id] += max[id] as f64;
+            certain[id] |= max[id] >= 0.7;
+        }
+        offset += count as usize;
+    }
+    let dark = !brightness.is_empty() && brightness.iter().filter(|&&b| b < 14).count() * 4 >= brightness.len() * 3;
+    out[0] = i32::from(dark);
+    let mut best = [0usize; 4];
+    let mut len = 0usize;
+    for &id in &order[..used] {
+        if appearances[id] < 2 && !certain[id] { continue; }
+        let pos = best[..len].iter().position(|&other| sums[id] > sums[other]).unwrap_or(len);
+        if pos == 4 { continue; }
+        if len < 4 { len += 1; }
+        for j in (pos + 1..len).rev() { best[j] = best[j - 1]; }
+        best[pos] = id;
+    }
+    for i in 0..len { out[i + 1] = best[i] as i32; }
+    Some(len)
+}
+// SAFETY: JNI checks lengths and uses five distinct bounded C stack arrays.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rank_video_tags(ids: *const i32, scores: *const f32, n: usize, counts: *const i32, frames: usize, brightness: *const i32, b: usize, out: *mut i32) -> i32 {
+    if ids.is_null() || scores.is_null() || counts.is_null() || brightness.is_null() || out.is_null() || n > TAG_BUDGET || frames > 8 || b > 8 { return -1; }
+    rank_video(unsafe {core::slice::from_raw_parts(ids,n)}, unsafe {core::slice::from_raw_parts(scores,n)}, unsafe {core::slice::from_raw_parts(counts,frames)}, unsafe {core::slice::from_raw_parts(brightness,b)}, unsafe {core::slice::from_raw_parts_mut(out,5)}).map(|x| x as i32).unwrap_or(-1)
+}
+#[cfg(test)]
+mod ranking_tests {
+    use super::*;
+    #[test] fn stable_dedup_rank_and_dark() {
+        let mut out = [-1;5];
+        assert_eq!(rank_video(&[7,1,7,3,1,9,2], &[0.55,0.9,0.6,0.9,0.6,0.71,f32::NAN], &[4,3], &[3,5,4,90], &mut out), Some(3));
+        assert_eq!(&out[..4], &[1,1,3,9]);
+        assert_eq!(rank_video(&[8,6,2,7,5], &[0.9;5], &[5], &[], &mut out), Some(4));
+        assert_eq!(out, [0,8,6,2,7]);
+    }
+    #[test] fn exact_shape_and_max_budget() {
+        let mut out = [-1;5];
+        assert_eq!(rank_video(&[0], &[0.8], &[2], &[], &mut out), None);
+        assert_eq!(rank_video(&[-1], &[0.8], &[1], &[], &mut out), None);
+        assert_eq!(rank_video(&[0;200], &[0.6;200], &[25;8], &[13;8], &mut out), Some(1));
+        assert_eq!(&out[..2], &[1,0]);
+        assert_eq!(rank_video(&[], &[], &[], &[], &mut out), Some(0));
+    }
+}
