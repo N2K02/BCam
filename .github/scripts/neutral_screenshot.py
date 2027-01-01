@@ -146,11 +146,12 @@ def validate_palette_samples(samples, require_group=True, platform=None):
 
 
 def parse_overlay_color(text):
-    # Official overlay lookup returns an opaque resolved ARGB TypedValue.
-    # Refuse an unresolved resource ID or partial/multiple diagnostic lines.
-    match = re.fullmatch(r"(?:#|0x)([0-9a-fA-F]{6}|[0-9a-fA-F]{8})", text.strip())
+    # Android 34 OverlayManagerShellCommand.runLookup prints a TypedValue
+    # directly or "@<decimal-reference> -> <resolved-value>" for aliases.
+    # Accept only that exact single-line form and an opaque resolved color.
+    match = re.fullmatch(r"(?:@[0-9]{1,10} -> )?(?:#|0x)([0-9a-fA-F]{6}|[0-9a-fA-F]{8})", text.strip())
     if not match:
-        raise AssertionError("System palette lookup did not return a resolved color")
+        raise AssertionError(f"System palette lookup did not return a resolved color: {text[:180]!r}")
     raw = match.group(1)
     if len(raw)==8:
         if raw[:2].lower()!="ff":

@@ -6,7 +6,9 @@ class SystemPaletteRegressionTest(unittest.TestCase):
     def test_android_lookup_is_strict(self):
         self.assertEqual((171,205,239),parse_overlay_color("#ffabcdef"))
         self.assertEqual((16,16,16),parse_overlay_color("0xff101010"))
-        for bad in ("@android:color/system_primary_dark","0x01060100","#88abcdef","#abc","garbage"):
+        self.assertEqual((171,205,239),parse_overlay_color("@17170499 -> #ffabcdef"))
+        self.assertEqual((16,16,16),parse_overlay_color("@2131165317 -> #ff101010"))
+        for bad in ("@android:color/system_primary_dark","0x01060100","#88abcdef","#abc","garbage","@17170499","@17170499 -> #88abcdef","@17170499 -> #ffabcdef\n#ff101010","garbage -> #ffabcdef"):
             with self.assertRaises(AssertionError): parse_overlay_color(bad)
     def test_only_exact_bounded_selected_controls_are_allowed(self):
         role=(115,84,160)
