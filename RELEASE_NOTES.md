@@ -1,9 +1,7 @@
 ## Experimental
-- Improved: Lightweight Rust networking and manual-only updater reduce unnecessary networking and installation code in the camera app.
-- Improved: Rust video recognition reuses the frame score table and clears only detected classes, preserving stable ranking.
-- Improved: Update status cards keep neutral backgrounds when checking, available, current or awaiting installation.
-- Improved: Error details use a neutral panel instead of a large colored warning background.
-- Improved: Status icons keep meaningful system accents while the text uses readable theme-matched colors.
+- Improved: Rust image packing calculates brightness once per 16-pixel block.
+- Improved: RGB and padded RGBA recognition preserve exact pixel order and opacity validation.
+- Added: Regression coverage for sampled brightness, row padding and nonopaque pixels.
 
 ## Stable
 - Improved: Recording safety, automatic quality adjustment and file size limits use a more consistent recorder policy.

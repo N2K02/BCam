@@ -7,17 +7,22 @@ unsafe extern "C" { fn abort() -> !; }
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! { unsafe { abort() } }
 
 const PIXELS:usize=320*320;
+// At most 6,400 samples * 255, so the complete sum fits u32.
+fn luminance(r:u8,g:u8,b:u8)->u32 {
+    (299*u32::from(r)+587*u32::from(g)+114*u32::from(b))/1000
+}
 fn pack(pixels:&[i32], out:&mut [u8])->Option<i32> {
     if pixels.len()!=PIXELS || out.len()!=PIXELS*3 {return None;}
-    let mut sum=0u64;
-    for (i,(&p,d)) in pixels.iter().zip(out.chunks_exact_mut(3)).enumerate() {
-        let r=((p>>16)&255) as u8;
-        let g=((p>>8)&255) as u8;
-        let b=(p&255) as u8;
-        d.copy_from_slice(&[r,g,b]);
-        if i%16==0 {sum+=(299*r as u64+587*g as u64+114*b as u64)/1000;}
+    let mut sum=0u32;
+    // Exactly one brightness sample per block of 16, no per-pixel modulo.
+    for (block,dest) in pixels.chunks_exact(16).zip(out.chunks_exact_mut(48)) {
+        for (&p,d) in block.iter().zip(dest.chunks_exact_mut(3)) {
+            d.copy_from_slice(&[(p>>16) as u8,(p>>8) as u8,p as u8]);
+        }
+        let p=block[0];
+        sum+=luminance((p>>16) as u8,(p>>8) as u8,p as u8);
     }
-    Some((sum/(PIXELS/16) as u64) as i32)
+    Some((sum/(PIXELS/16) as u32) as i32)
 }
 // SAFETY: C verifies exact counts and nonoverlapping Java array/direct-buffer storage.
 #[unsafe(no_mangle)]
@@ -215,18 +220,20 @@ fn pack_opaque_rgba(bytes: &[u8], stride: usize, out: &mut [u8]) -> Option<i32> 
     if !(ROW_RGBA..=MAX_STRIDE).contains(&stride) || out.len() != PIXELS * 3 { return None; }
     let needed = stride * (SIDE - 1) + ROW_RGBA;
     if bytes.len() != needed { return None; }
-    let mut sum = 0u64;
+    let mut sum = 0u32;
     for row in 0..SIDE {
         let pixels = &bytes[row * stride..row * stride + ROW_RGBA];
         let dest = &mut out[row * SIDE * 3..(row + 1) * SIDE * 3];
-        for (x, (p, d)) in pixels.chunks_exact(4).zip(dest.chunks_exact_mut(3)).enumerate() {
-            if p[3] != 255 { return None; } // fallback overwrites the entire tensor
-            let (r,g,b) = (p[0],p[1],p[2]);
-            d.copy_from_slice(&p[..3]);
-            if x % 16 == 0 { sum += (299*r as u64+587*g as u64+114*b as u64)/1000; }
+        // 320 pixels is divisible by 16; preserve row padding and alpha checks.
+        for (block,dest) in pixels.chunks_exact(64).zip(dest.chunks_exact_mut(48)) {
+            for (p,d) in block.chunks_exact(4).zip(dest.chunks_exact_mut(3)) {
+                if p[3] != 255 { return None; } // fallback overwrites the entire tensor
+                d.copy_from_slice(&p[..3]);
+            }
+            sum += luminance(block[0],block[1],block[2]);
         }
     }
-    Some((sum / (PIXELS / 16) as u64) as i32)
+    Some((sum / (PIXELS / 16) as u32) as i32)
 }
 // SAFETY: Android C shim confirms exact width/height/format, nonoverlapping Java
 // Bitmap and direct ByteBuffer, and holds the bitmap lock until this call returns.
@@ -243,6 +250,33 @@ pub unsafe extern "C" fn pack_bitmap_rgba(p: *const u8, n: usize, stride: usize,
         for(i,p)in pixels.iter_mut().enumerate(){let v=(i as u32).wrapping_mul(0xff12a5ab)|0xff000000;*p=v as i32;let k=(i/SIDE)*stride+(i%SIDE)*4;bytes[k..k+4].copy_from_slice(&[(v>>16)as u8,(v>>8)as u8,v as u8,255]);}
         assert_eq!(pack_opaque_rgba(&bytes,stride,&mut actual),pack(&pixels,&mut expected));assert_eq!(actual,expected);
         bytes[3]=254;assert_eq!(pack_opaque_rgba(&bytes,stride,&mut actual),None);
+    }
+    #[test]fn brightness_sampling_and_padding_match_independent_reference(){
+        for stride in [ROW_RGBA,ROW_RGBA+1,ROW_RGBA+28,MAX_STRIDE] {
+            let mut bytes=vec![17u8;stride*(SIDE-1)+ROW_RGBA];
+            let mut argb=vec![0i32;PIXELS];
+            let mut expected=vec![0u8;PIXELS*3];
+            let mut sum=0u64;
+            for (i,p) in argb.iter_mut().enumerate(){
+                let (r,g,b)=if i%16==0 {((i/16) as u8,(i/32) as u8,255u8)}
+                    else {(255u8,0u8,17u8)};
+                *p=(0xff000000u32|((r as u32)<<16)|((g as u32)<<8)|b as u32) as i32;
+                let k=(i/SIDE)*stride+(i%SIDE)*4;
+                bytes[k..k+4].copy_from_slice(&[r,g,b,255]);
+                expected[i*3..i*3+3].copy_from_slice(&[r,g,b]);
+                if i%16==0 {sum+=(299*r as u64+587*g as u64+114*b as u64)/1000;}
+            }
+            let brightness=Some((sum/(PIXELS/16) as u64) as i32);
+            let mut out=vec![0u8;PIXELS*3];
+            assert_eq!(pack(&argb,&mut out),brightness);
+            assert_eq!(out,expected);
+            assert_eq!(pack_opaque_rgba(&bytes,stride,&mut out),brightness);
+            assert_eq!(out,expected);
+            // Reject alpha at the last pixel, not only brightness samples.
+            let end=bytes.len()-1;
+            bytes[end]=254;
+            assert_eq!(pack_opaque_rgba(&bytes,stride,&mut out),None);
+        }
     }
     #[test]fn malformed_dimensions_and_bounds(){
         let mut out=vec![0;PIXELS*3];assert_eq!(pack_opaque_rgba(&[],ROW_RGBA,&mut out),None);
