@@ -73,6 +73,65 @@ fn rank_video(ids: &[i32], scores: &[f32], counts: &[i32], brightness: &[i32], o
     let mut sums = [0f64; TAG_BUDGET];
     let mut certain = [false; TAG_BUDGET];
     let mut offset = 0usize;
+    // Reuse the frame maximum table; clear only IDs touched by this frame.
+    let mut max = [0f32; TAG_BUDGET];
+    for &count in counts {
+        let mut frame = [0usize; 25];
+        let mut frame_len = 0usize;
+        for i in offset..offset + count as usize {
+            let score = scores[i];
+            if !score.is_finite() || !(0.5..=1.0).contains(&score) { continue; }
+            let id = ids[i] as usize;
+            if max[id] == 0.0 { frame[frame_len] = id; frame_len += 1; }
+            max[id] = max[id].max(score);
+        }
+        for &id in &frame[..frame_len] {
+            if appearances[id] == 0 { order[used] = id; used += 1; }
+            appearances[id] += 1;
+            sums[id] += max[id] as f64;
+            certain[id] |= max[id] >= 0.7;
+            max[id] = 0.0;
+        }
+        offset += count as usize;
+    }
+    let dark = !brightness.is_empty() && brightness.iter().filter(|&&b| b < 14).count() * 4 >= brightness.len() * 3;
+    out[0] = i32::from(dark);
+    let mut best = [0usize; 4];
+    let mut len = 0usize;
+    for &id in &order[..used] {
+        if appearances[id] < 2 && !certain[id] { continue; }
+        let pos = best[..len].iter().position(|&other| sums[id] > sums[other]).unwrap_or(len);
+        if pos == 4 { continue; }
+        if len < 4 { len += 1; }
+        for j in (pos + 1..len).rev() { best[j] = best[j - 1]; }
+        best[pos] = id;
+    }
+    for i in 0..len { out[i + 1] = best[i] as i32; }
+    Some(len)
+}
+// SAFETY: JNI checks lengths and uses five distinct bounded C stack arrays.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rank_video_tags(ids: *const i32, scores: *const f32, n: usize, counts: *const i32, frames: usize, brightness: *const i32, b: usize, out: *mut i32) -> i32 {
+    if ids.is_null() || scores.is_null() || counts.is_null() || brightness.is_null() || out.is_null() || n > TAG_BUDGET || frames > 8 || b > 8 { return -1; }
+    rank_video(unsafe {core::slice::from_raw_parts(ids,n)}, unsafe {core::slice::from_raw_parts(scores,n)}, unsafe {core::slice::from_raw_parts(counts,frames)}, unsafe {core::slice::from_raw_parts(brightness,b)}, unsafe {core::slice::from_raw_parts_mut(out,5)}).map(|x| x as i32).unwrap_or(-1)
+}
+#[cfg(test)]
+mod ranking_tests {
+    use super::*;
+    fn rank_video_reference(ids: &[i32], scores: &[f32], counts: &[i32], brightness: &[i32], out: &mut [i32]) -> Option<usize> {
+    if ids.len() > TAG_BUDGET || scores.len() != ids.len() || counts.len() > 8 || brightness.len() > 8 || out.len() != 5 { return None; }
+    let mut total = 0usize;
+    for &count in counts {
+        if !(0..=25).contains(&count) { return None; }
+        total += count as usize;
+    }
+    if total != ids.len() || ids.iter().any(|&id| !(0..TAG_BUDGET as i32).contains(&id)) { return None; }
+    let mut order = [0usize; TAG_BUDGET];
+    let mut used = 0usize;
+    let mut appearances = [0u8; TAG_BUDGET];
+    let mut sums = [0f64; TAG_BUDGET];
+    let mut certain = [false; TAG_BUDGET];
+    let mut offset = 0usize;
     for &count in counts {
         let mut max = [0f32; TAG_BUDGET];
         let mut frame = [0usize; 25];
@@ -107,15 +166,29 @@ fn rank_video(ids: &[i32], scores: &[f32], counts: &[i32], brightness: &[i32], o
     for i in 0..len { out[i + 1] = best[i] as i32; }
     Some(len)
 }
-// SAFETY: JNI checks lengths and uses five distinct bounded C stack arrays.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rank_video_tags(ids: *const i32, scores: *const f32, n: usize, counts: *const i32, frames: usize, brightness: *const i32, b: usize, out: *mut i32) -> i32 {
-    if ids.is_null() || scores.is_null() || counts.is_null() || brightness.is_null() || out.is_null() || n > TAG_BUDGET || frames > 8 || b > 8 { return -1; }
-    rank_video(unsafe {core::slice::from_raw_parts(ids,n)}, unsafe {core::slice::from_raw_parts(scores,n)}, unsafe {core::slice::from_raw_parts(counts,frames)}, unsafe {core::slice::from_raw_parts(brightness,b)}, unsafe {core::slice::from_raw_parts_mut(out,5)}).map(|x| x as i32).unwrap_or(-1)
-}
-#[cfg(test)]
-mod ranking_tests {
-    use super::*;
+
+    #[test] fn sparse_frame_reset_matches_original_ranking() {
+        let mut seed=43u32;
+        for case in 0..512 {
+            let frames=case%9;
+            let counts:Vec<i32>=(0..frames).map(|i| ((case+i*7)%26) as i32).collect();
+            let total=counts.iter().sum::<i32>() as usize;
+            let mut ids=Vec::new();
+            let mut scores=Vec::new();
+            for i in 0..total {
+                seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                ids.push(if case%3==0 { (seed%5) as i32 } else { (seed%200) as i32 });
+                scores.push(match (case+i)%11 {0=>f32::NAN,1=>f32::INFINITY,2=>0.49,3=>0.5,4=>0.7,5=>1.1,_=>(seed%101) as f32/100.0});
+            }
+            let brightness:Vec<i32>=(0..frames).map(|i| ((case+i*3)%30) as i32).collect();
+            let mut actual=[-1;5];let mut expected=actual;
+            assert_eq!(rank_video(&ids,&scores,&counts,&brightness,&mut actual),rank_video_reference(&ids,&scores,&counts,&brightness,&mut expected));
+            assert_eq!(actual,expected,"case {case}");
+        }
+        let mut out=[-1;5];
+        assert_eq!(rank_video(&[7,7,7], &[0.9,0.5,0.5], &[1,1,1], &[], &mut out),Some(1));
+        assert_eq!(out[1],7);
+    }
     #[test] fn stable_dedup_rank_and_dark() {
         let mut out = [-1;5];
         assert_eq!(rank_video(&[7,1,7,3,1,9,2], &[0.55,0.9,0.6,0.9,0.6,0.71,f32::NAN], &[4,3], &[3,5,4,90], &mut out), Some(3));
