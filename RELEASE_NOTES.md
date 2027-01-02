@@ -1,4 +1,5 @@
 ## Experimental
+- Improved: Lightweight Rust networking and manual-only updater reduce unnecessary networking and installation code in the camera app.
 - Improved: Rust video recognition reuses the frame score table and clears only detected classes, preserving stable ranking.
 - Improved: Update status cards keep neutral backgrounds when checking, available, current or awaiting installation.
 - Improved: Error details use a neutral panel instead of a large colored warning background.

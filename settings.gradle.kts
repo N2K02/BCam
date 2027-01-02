@@ -22,7 +22,10 @@ dependencyResolutionManagement {
                         username = "N2K02"
                         password = token
                     }
-                    content { includeModule("dev.n2k02", artifact) }
+                    content {
+                        includeModule("dev.n2k02", artifact)
+                        if (artifact == "networkcore") includeModule("dev.n2k02", "networkcore-updater")
+                    }
                 }
             }
         }
