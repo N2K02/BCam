@@ -12,7 +12,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,8 +21,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.font.FontWeight
+import dev.n2k02.theme.N2K02DashboardTheme
+import dev.n2k02.theme.N2K02SettingsGroup
+import dev.n2k02.theme.N2K02SettingsRow
+import dev.n2k02.theme.N2K02SettingsDivider
+import dev.n2k02.theme.N2K02SettingsToggleRow
 import dev.n2k02.updater.UpdateConfig
 import dev.n2k02.updater.UpdateInstallGuard
 import dev.n2k02.updater.hasPendingUpdate
@@ -148,9 +153,22 @@ internal fun BCamMaterialScreen(
     }
     // Initialize private diagnostics for both SettingsActivity and UpdatesActivity entry paths.
     LaunchedEffect(activity) { AppLog.init(activity.applicationContext) }
-    // Match MRadio: the shared N2K02Theme owns system day/night and Material You colors.
+    // Shared dashboard owns neutral dark surfaces and system light appearance.
     dev.n2k02.theme.N2K02Theme {
+      N2K02DashboardTheme(coolDarkPalette = true) {
+        // The opaque Settings/Updates host uses a legacy DeviceDefault window.
+        // Match system icon appearance to the actual Compose background, without
+        // changing inset handling or the translucent camera launcher.
+        val lightStatusIconsBackground = MaterialTheme.colorScheme.background.luminance() > 0.5f
+        val lightNavigationIconsBackground = MaterialTheme.colorScheme.surfaceContainer.luminance() > 0.5f
+        LaunchedEffect(activity, lightStatusIconsBackground, lightNavigationIconsBackground) {
+            WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+                this.isAppearanceLightStatusBars = lightStatusIconsBackground
+                this.isAppearanceLightNavigationBars = lightNavigationIconsBackground
+            }
+        }
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 // One host-owned header at every depth, matching mRadio settings.
                 TopAppBar(
@@ -181,12 +199,13 @@ internal fun BCamMaterialScreen(
                             style = MaterialTheme.typography.titleMedium)
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
+                        containerColor = if (lightStatusIconsBackground) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = if (lightStatusIconsBackground) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
                     ),
                 )
             },
             bottomBar = {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                NavigationBar(containerColor = if (lightStatusIconsBackground) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
                     NavigationBarItem(
                         selected = page == BCamPage.HOME,
                         onClick = { page = BCamPage.HOME },
@@ -227,94 +246,106 @@ internal fun BCamMaterialScreen(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (page == BCamPage.SETTINGS) {
-                    Text("Configure your camera", style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 12.dp))
-                    listOf(
-                        Triple(BCamPage.RECORDING, "Camera, resolution, frame rate and quality", Icons.Rounded.Videocam),
-                        Triple(BCamPage.AUDIO_FILES, "Sound, file length and auto-stop", Icons.Rounded.AudioFile),
-                    ).forEach { (destination, subtitle, icon) ->
-                        ListItem(headlineContent = { Text(destination.title) },
-                            supportingContent = { Text(subtitle) },
-                            leadingContent = { Icon(icon, null) },
-                            modifier = Modifier.clickable { page = destination })
-                    }
-                    ListItem(
-                        headlineContent = { Text("Floating recording controls") },
-                        supportingContent = { Text(if (settings.overlayEnabled && !overlayPermissionGranted)
-                            "Enabled, but Android display-over-other-apps access is required"
-                            else "Enabled by default. Drag to move; Close hides controls without stopping video.") },
-                        leadingContent = { Icon(Icons.Rounded.Layers, null) },
-                        trailingContent = { Switch(checked = settings.overlayEnabled, onCheckedChange = { enabled ->
-                            change(settings.copy(overlayEnabled = enabled))
-                            if (enabled && !overlayPermissionGranted) requestOverlayPermission()
-                        }) },
-                    )
-                    if (settings.overlayEnabled && !overlayPermissionGranted) {
-                        TextButton(onClick = { requestOverlayPermission() },
-                            modifier = Modifier.padding(start = 64.dp)) { Text("Grant overlay access") }
+                    N2K02SettingsGroup(title = "General") {
+                        N2K02SettingsRow(title = BCamPage.RECORDING.title, icon = Icons.Rounded.Videocam,
+                            subtitle = "Camera, resolution, frame rate and quality", onClick = { page = BCamPage.RECORDING })
+                        N2K02SettingsDivider()
+                        N2K02SettingsRow(title = BCamPage.AUDIO_FILES.title, icon = Icons.Rounded.AudioFile,
+                            subtitle = "Sound, file length and auto-stop", onClick = { page = BCamPage.AUDIO_FILES })
+                        N2K02SettingsDivider()
+                        N2K02SettingsToggleRow(title = "Floating recording controls", icon = Icons.Rounded.Layers,
+                            subtitle = if (settings.overlayEnabled && !overlayPermissionGranted)
+                                "Enabled, but Android display-over-other-apps access is required"
+                                else "Drag to move; Close hides controls without stopping video.",
+                            checked = settings.overlayEnabled, onCheckedChange = { enabled ->
+                                change(settings.copy(overlayEnabled = enabled))
+                                if (enabled && !overlayPermissionGranted) requestOverlayPermission()
+                            })
+                        if (settings.overlayEnabled && !overlayPermissionGranted) {
+                            N2K02SettingsDivider()
+                            N2K02SettingsRow(title = "Grant overlay access", icon = Icons.Rounded.Security,
+                                onClick = { requestOverlayPermission() })
+                        }
                     }
                     Text("Opening Settings stops recording and saves the current video.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                    HorizontalDivider()
-                    
-                    ListItem(headlineContent = { Text("About & updates") },
-                        supportingContent = { Text(if (updateStatus.hasPendingUpdate()) "A new update is available" else "Version, experimental channel and update checks") },
-                        leadingContent = { Icon(Icons.Rounded.SystemUpdate, null) },
-                        trailingContent = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
-                        modifier = Modifier.clickable { page = BCamPage.UPDATES })
-
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                    N2K02SettingsGroup(title = "App") {
+                        N2K02SettingsRow(title = "About & updates", icon = Icons.Rounded.SystemUpdate,
+                            subtitle = if (updateStatus.hasPendingUpdate()) "A new update is available" else "Version, experimental channel and update checks",
+                            trailing = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
+                            onClick = { page = BCamPage.UPDATES })
+                    }
                 } else {
                     if (page == BCamPage.RECORDING) {
-                    if (caps.third) ChoiceRow("Camera", if (facing == CameraCharacteristics.LENS_FACING_FRONT) "Front camera" else "Back camera",
-                        listOf("Back camera", "Front camera")) {
-                        facing = if (it == "Front camera") CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
-                        save()
-                    }
-                    ChoiceRow("Resolution", VideoSettings.resolutionLabel(settings.resolution),
-                        VideoSettings.RESOLUTIONS.filter { it <= caps.first || it == settings.resolution }.map(VideoSettings::resolutionLabel)) { chosen ->
-                        change(settings.copy(resolution = VideoSettings.RESOLUTIONS.first { VideoSettings.resolutionLabel(it) == chosen }))
-                    }
-                    ChoiceRow("Frame rate", "${settings.fps} fps",
-                        VideoSettings.FPS_OPTIONS.filter { it != 60 || caps.second || settings.fps == 60 }.map { "$it fps" }) {
-                        change(settings.copy(fps = it.substringBefore(" ").toInt()))
-                    }
-                    ChoiceRow("Quality", listOf("Low", "Standard", "High")[settings.quality], listOf("Low", "Standard", "High")) {
-                        change(settings.copy(quality = listOf("Low", "Standard", "High").indexOf(it)))
-                    }
-                    ChoiceRow("Codec", if (settings.preferHevc) "H.265 (HEVC)" else "H.264 (AVC)", listOf("H.265 (HEVC)", "H.264 (AVC)")) {
-                        change(settings.copy(preferHevc = it.startsWith("H.265")))
-                    }
-                    }
-                    if (page == BCamPage.RECORDING) {
-                    SwitchRow("Automatic quality", "Records lighter video when the phone is hot, the battery is low or space is short, instead of stopping.",
-                        settings.automaticQuality) { change(settings.copy(automaticQuality = it)) }
-                    SwitchRow("Recognise videos", "Notes what is in each video, like a person or a dog, so you can find it. Done on this phone; nothing is sent.",
-                        settings.recognizeVideos) { change(settings.copy(recognizeVideos = it)) }
+                        N2K02SettingsGroup(title = "Video") {
+                            if (caps.third) {
+                                ChoiceRow("Camera", if (facing == CameraCharacteristics.LENS_FACING_FRONT) "Front camera" else "Back camera",
+                                    listOf("Back camera", "Front camera"), Icons.Rounded.Videocam) {
+                                    facing = if (it == "Front camera") CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
+                                    save()
+                                }
+                                N2K02SettingsDivider()
+                            }
+                            ChoiceRow("Resolution", VideoSettings.resolutionLabel(settings.resolution),
+                                VideoSettings.RESOLUTIONS.filter { it <= caps.first || it == settings.resolution }.map(VideoSettings::resolutionLabel),
+                                Icons.Rounded.Videocam) { chosen ->
+                                change(settings.copy(resolution = VideoSettings.RESOLUTIONS.first { VideoSettings.resolutionLabel(it) == chosen }))
+                            }
+                            N2K02SettingsDivider()
+                            ChoiceRow("Frame rate", "${settings.fps} fps",
+                                VideoSettings.FPS_OPTIONS.filter { it != 60 || caps.second || settings.fps == 60 }.map { "$it fps" },
+                                Icons.Rounded.Tune) {
+                                change(settings.copy(fps = it.substringBefore(" ").toInt()))
+                            }
+                            N2K02SettingsDivider()
+                            ChoiceRow("Quality", listOf("Low", "Standard", "High")[settings.quality], listOf("Low", "Standard", "High"), Icons.Rounded.Tune) {
+                                change(settings.copy(quality = listOf("Low", "Standard", "High").indexOf(it)))
+                            }
+                            N2K02SettingsDivider()
+                            ChoiceRow("Codec", if (settings.preferHevc) "H.265 (HEVC)" else "H.264 (AVC)", listOf("H.265 (HEVC)", "H.264 (AVC)"), Icons.Rounded.Videocam) {
+                                change(settings.copy(preferHevc = it.startsWith("H.265")))
+                            }
+                        }
+                        N2K02SettingsGroup(title = "Smart recording") {
+                            N2K02SettingsToggleRow(title = "Automatic quality", icon = Icons.Rounded.Tune,
+                                subtitle = "Records lighter video when the phone is hot, the battery is low or space is short, instead of stopping.",
+                                checked = settings.automaticQuality, onCheckedChange = { change(settings.copy(automaticQuality = it)) })
+                            N2K02SettingsDivider()
+                            N2K02SettingsToggleRow(title = "Recognise videos", icon = Icons.Rounded.AutoAwesome,
+                                subtitle = "Notes what is in each video, like a person or a dog, so you can find it. Done on this phone; nothing is sent.",
+                                checked = settings.recognizeVideos, onCheckedChange = { change(settings.copy(recognizeVideos = it)) })
+                        }
                     }
                     if (page == BCamPage.AUDIO_FILES) {
-                    ChoiceRow("Sound", if (settings.audio) "On" else "Off", listOf("On", "Off")) {
-                        change(settings.copy(audio = it == "On"))
-                    }
-                    ChoiceRow("New file every", "${settings.segmentMinutes} min", VideoSettings.SEGMENTS.map { "$it min" }) {
-                        change(settings.copy(segmentMinutes = it.substringBefore(" ").toInt()))
-                    }
-                    ChoiceRow("Auto-stop after", if (settings.autoStopMinutes == 0) "Unlimited" else "${settings.autoStopMinutes} min",
-                        (VideoSettings.AUTO_STOP_OPTIONS + settings.autoStopMinutes).distinct().map { if (it == 0) "Unlimited" else "$it min" }) {
-                        change(settings.copy(autoStopMinutes = if (it == "Unlimited") 0 else it.substringBefore(" ").toInt()))
-                    }
-                    Text("The limit applies to the whole session, including pauses and file changes.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val mb = settings.estimatedPartBytes(settings.preferHevc) / 1_000_000.0
-                    Text("Estimated ${String.format(Locale.US, "%.0f", mb)} MB per ${settings.segmentMinutes}-minute file",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        N2K02SettingsGroup(title = "Audio") {
+                            ChoiceRow("Sound", if (settings.audio) "On" else "Off", listOf("On", "Off"), Icons.Rounded.AudioFile) {
+                                change(settings.copy(audio = it == "On"))
+                            }
+                        }
+                        N2K02SettingsGroup(title = "File limits") {
+                            ChoiceRow("New file every", "${settings.segmentMinutes} min", VideoSettings.SEGMENTS.map { "$it min" }, Icons.Rounded.Schedule) {
+                                change(settings.copy(segmentMinutes = it.substringBefore(" ").toInt()))
+                            }
+                            N2K02SettingsDivider()
+                            ChoiceRow("Auto-stop after", if (settings.autoStopMinutes == 0) "Unlimited" else "${settings.autoStopMinutes} min",
+                                (VideoSettings.AUTO_STOP_OPTIONS + settings.autoStopMinutes).distinct().map { if (it == 0) "Unlimited" else "$it min" }, Icons.Rounded.Schedule) {
+                                change(settings.copy(autoStopMinutes = if (it == "Unlimited") 0 else it.substringBefore(" ").toInt()))
+                            }
+                        }
+                        Text("The limit applies to the whole session, including pauses and file changes.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                        val mb = settings.estimatedPartBytes(settings.preferHevc) / 1_000_000.0
+                        Text("Estimated ${String.format(Locale.US, "%.0f", mb)} MB per ${settings.segmentMinutes}-minute file",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                     }
                     Text("Changes are saved as you make them and used from the next recording.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                    OutlinedButton(onClick = { resetDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                    OutlinedButton(onClick = { resetDialog = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text("Reset recording settings")
                     }
                 }
@@ -326,34 +357,22 @@ internal fun BCamMaterialScreen(
             text = { Text("Picture, sound and file settings go back to their defaults.") },
             confirmButton = { TextButton(onClick = { change(VideoSettings(overlayEnabled = settings.overlayEnabled)); resetDialog = false }) { Text("Reset") } },
             dismissButton = { TextButton(onClick = { resetDialog = false }) { Text("Cancel") } })
+      }
     }
     LaunchedEffect(checkNow) { if (checkNow) BCamSharedUpdater.controller.check(manual = true) }
 }
 
 @Composable
-private fun SwitchRow(label: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().clickable { onChange(!checked) }) {
-        ListItem(headlineContent = { Text(label) }, supportingContent = { Text(detail) },
-            trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
-            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer))
-    }
-}
-
-@Composable
-private fun ChoiceRow(label: String, selected: String, options: List<String>, onSelect: (String) -> Unit) {
+private fun ChoiceRow(label: String, selected: String, options: List<String>,
+    icon: androidx.compose.ui.graphics.vector.ImageVector, onSelect: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().clickable { expanded = true }) {
-        Box {
-            ListItem(headlineContent = { Text(label) },
-                supportingContent = { Text(selected, fontWeight = FontWeight.Medium) },
-                trailingContent = { Icon(Icons.Rounded.ArrowDropDown, null) },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer))
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                options.forEach { option ->
-                    DropdownMenuItem(text = { Text(option) }, onClick = { onSelect(option); expanded = false })
-                }
+    Box {
+        N2K02SettingsRow(title = label, subtitle = selected, icon = icon,
+            showChevron = false, trailing = { Icon(Icons.Rounded.ArrowDropDown, null) },
+            onClick = { expanded = true })
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(text = { Text(option) }, onClick = { onSelect(option); expanded = false })
             }
         }
     }

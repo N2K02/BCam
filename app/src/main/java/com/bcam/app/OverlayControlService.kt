@@ -25,6 +25,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import dev.n2k02.theme.N2K02PlatformPalette
 
 /**
  * VREC-style floating controls. Close only hides controls; Stop saves the video.
@@ -44,18 +45,29 @@ class OverlayControlService : Service() {
     private var statusDot: RecordingStatusDot? = null
     private var pauseButton: ImageButton? = null
     private var stopButton: ImageButton? = null
+    private var closeButton: ImageButton? = null
+    private var dragHandle: OverlayDragHandle? = null
+    private var chrome: OverlayChromeColors? = null
+    private var status = OverlayChromeColors.Status.RECORDING
     private var layout: WindowManager.LayoutParams? = null
     private var blinking = false
-    /** Two steps a second instead of an animation, which would redraw the screen all recording long. */
+    private var dim = false
+    private var screenInteractive = true
+    private var blinkCallbacks = 0L
+
+    /** Two steps a second only while the dot is visible. No timer or Binder call when dark. */
+    private fun canBlink(): Boolean = OverlayBlinkPolicy.shouldBlink(
+        screenInteractive, RecordService.isRecordingActive && !RecordService.isPaused &&
+            !RecordService.isPausePending && !stopping, root != null,
+    )
+
     private val blink = object : Runnable {
-        private var dim = false
         override fun run() {
-            if (!blinking) return
-            if (getSystemService(PowerManager::class.java).isInteractive) {
-                dim = !dim
-                statusDot?.alpha = if (dim) 0.3f else 1f
-            }
-            handler.postDelayed(this, 650L)
+            if (!blinking || !canBlink()) { stopBlinking(); return }
+            blinkCallbacks++
+            dim = !dim
+            statusDot?.alpha = if (dim) 0.3f else 1f
+            handler.postDelayed(this, OverlayBlinkPolicy.INTERVAL_MS)
         }
     }
     private var stopping = false
@@ -64,17 +76,40 @@ class OverlayControlService : Service() {
     // covers missed broadcasts without waking the phone every 300 ms.
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == ACTION_STATUS_CHANGED) {
-                handler.removeCallbacks(refresh)
-                handler.post(refresh)
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    if (screenInteractive) {
+                        screenInteractive = false
+                        stopBlinking()
+                        AppLog.add("OVERLAY", "DISPLAY_OFF blink_count=$blinkCallbacks")
+                    }
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    if (!screenInteractive) {
+                        screenInteractive = true
+                        AppLog.add("OVERLAY", "DISPLAY_ON blink_count=$blinkCallbacks")
+                        handler.removeCallbacks(refresh)
+                        handler.post(refresh)
+                    }
+                }
+                Intent.ACTION_WALLPAPER_CHANGED -> applyChrome()
+                ACTION_STATUS_CHANGED -> {
+                    handler.removeCallbacks(refresh)
+                    handler.post(refresh)
+                }
             }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        screenInteractive = getSystemService(PowerManager::class.java).isInteractive
         ContextCompat.registerReceiver(
-            this, statusReceiver, IntentFilter(ACTION_STATUS_CHANGED),
+            this, statusReceiver, IntentFilter(ACTION_STATUS_CHANGED).apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_WALLPAPER_CHANGED)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
     }
@@ -127,11 +162,6 @@ class OverlayControlService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(5), dp(4), dp(5), dp(4))
-            background = GradientDrawable().apply {
-                setColor(0xF2222222.toInt())
-                cornerRadius = dp(28).toFloat()
-                setStroke(dp(1), 0xFF666666.toInt())
-            }
             elevation = dp(8).toFloat()
         }
 
@@ -142,7 +172,6 @@ class OverlayControlService : Service() {
             setImageResource(android.R.drawable.ic_media_pause)
             contentDescription = "Pause recording"
             background = ColorDrawable(Color.TRANSPARENT)
-            setColorFilter(Color.WHITE)
             setOnClickListener {
                 if (stopping || !RecordService.isRunning) return@setOnClickListener
                 isEnabled = false
@@ -156,7 +185,6 @@ class OverlayControlService : Service() {
             setImageResource(R.drawable.ic_stop)
             contentDescription = "Stop and save recording"
             background = ColorDrawable(Color.TRANSPARENT)
-            setColorFilter(Color.WHITE)
             setOnClickListener {
                 if (stopping || !RecordService.isRunning) return@setOnClickListener
                 stopping = true
@@ -169,7 +197,6 @@ class OverlayControlService : Service() {
             setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
             contentDescription = "Close recording overlay, keep recording"
             background = ColorDrawable(Color.TRANSPARENT)
-            setColorFilter(Color.WHITE)
             setOnClickListener {
                 // This does NOT stop the recorder; the ongoing notification remains.
                 removeOverlay()
@@ -247,12 +274,18 @@ class OverlayControlService : Service() {
         statusDot = dot
         pauseButton = pause
         stopButton = stop
+        closeButton = close
+        dragHandle = grip
+        applyChrome()
         runCatching { windows.addView(panel, params) }.onFailure {
             root = null
             layout = null
             statusDot = null
             pauseButton = null
             stopButton = null
+            closeButton = null
+            dragHandle = null
+            chrome = null
             stopSelf()
         }
     }
@@ -261,6 +294,7 @@ class OverlayControlService : Service() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val panel = root ?: return
+        applyChrome()
         val params = layout ?: return
         val (width, height) = screenSize()
         val position = OverlayDragPosition.clamp(
@@ -271,15 +305,43 @@ class OverlayControlService : Service() {
         runCatching { windows.updateViewLayout(panel, params) }
     }
 
+    /** Re-resolve on attach or real system configuration/wallpaper change only.
+     * Never run theme resolution inside the blink or watchdog rendering loop. */
+    private fun applyChrome() {
+        val panel = root ?: return
+        val palette = N2K02PlatformPalette.resolve(this)
+        val next = OverlayChromeColors.fromRoles(palette.surfaceContainer, palette.outlineVariant,
+            palette.primary, palette.onSurface, palette.onSurfaceVariant, palette.darkTheme)
+        if (next == chrome) return
+        chrome = next
+        panel.background = GradientDrawable().apply {
+            setColor(next.panel)
+            cornerRadius = dp(28).toFloat()
+            setStroke(dp(1), next.outline)
+        }
+        pauseButton?.setColorFilter(next.action)
+        stopButton?.setColorFilter(next.action)
+        closeButton?.setColorFilter(next.neutralIcon)
+        dragHandle?.setHandleColor(next.neutralIcon)
+        statusDot?.setStatusColor(next.status(status))
+    }
+
+    private fun updateStatus(kind: OverlayChromeColors.Status) {
+        status = kind
+        chrome?.let { statusDot?.setStatusColor(it.status(kind)) }
+    }
+
     private fun renderRecording() {
+        updateStatus(OverlayChromeColors.Status.RECORDING)
         statusDot?.apply {
-            setStatusColor(Color.RED)
             contentDescription = "Recording. Drag controls"
         }
-        if (!blinking) {
-            blinking = true
-            handler.postDelayed(blink, 650L)
-        }
+        if (canBlink()) {
+            if (!blinking) {
+                blinking = true
+                handler.postDelayed(blink, OverlayBlinkPolicy.INTERVAL_MS)
+            }
+        } else stopBlinking()
         pauseButton?.apply {
             setImageResource(android.R.drawable.ic_media_pause)
             contentDescription = "Pause recording"
@@ -291,8 +353,8 @@ class OverlayControlService : Service() {
 
     private fun renderPaused() {
         stopBlinking()
+        updateStatus(OverlayChromeColors.Status.PAUSED)
         statusDot?.apply {
-            setStatusColor(0xFFFF9800.toInt())
             contentDescription = "Recording paused. Drag controls"
         }
         pauseButton?.apply {
@@ -306,8 +368,8 @@ class OverlayControlService : Service() {
 
     private fun renderPreparing() {
         stopBlinking()
+        updateStatus(OverlayChromeColors.Status.PREPARING)
         statusDot?.apply {
-            setStatusColor(0xFF2196F3.toInt())
             contentDescription = "Preparing recording. Drag controls"
         }
         pauseButton?.apply {
@@ -322,8 +384,8 @@ class OverlayControlService : Service() {
 
     private fun renderPauseQueued() {
         stopBlinking()
+        updateStatus(OverlayChromeColors.Status.PAUSED)
         statusDot?.apply {
-            setStatusColor(0xFFFF9800.toInt())
             contentDescription = "Pause queued until camera starts"
         }
         pauseButton?.apply {
@@ -337,8 +399,8 @@ class OverlayControlService : Service() {
 
     private fun renderSaving() {
         stopBlinking()
+        updateStatus(OverlayChromeColors.Status.SAVING)
         statusDot?.apply {
-            setStatusColor(0xFF4CAF50.toInt())
             contentDescription = "Saving recording. Drag controls"
         }
         pauseButton?.apply { isEnabled = false; alpha = 0.45f }
@@ -347,8 +409,9 @@ class OverlayControlService : Service() {
 
     private fun stopBlinking() {
         blinking = false
+        dim = false
         handler.removeCallbacks(blink)
-        statusDot?.alpha = 1f
+        statusDot?.let { if (it.alpha != 1f) it.alpha = 1f }
     }
 
     private fun screenSize(): Pair<Int, Int> =
@@ -371,6 +434,10 @@ class OverlayControlService : Service() {
         statusDot = null
         pauseButton = null
         stopButton = null
+        closeButton = null
+        dragHandle = null
+        chrome = null
+        status = OverlayChromeColors.Status.RECORDING
         stopping = false
     }
 
@@ -383,10 +450,12 @@ class OverlayControlService : Service() {
 
 /** Draw circles rather than font glyphs to keep the status and grip centered. */
 private class RecordingStatusDot(context: Context) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.RED }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val radius = 7f * resources.displayMetrics.density
     init { isClickable = true }
-    fun setStatusColor(color: Int) { paint.color = color; invalidate() }
+    fun setStatusColor(color: Int) {
+        if (paint.color != color) { paint.color = color; invalidate() }
+    }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         canvas.drawCircle(width / 2f, height / 2f, radius, paint)
@@ -395,10 +464,13 @@ private class RecordingStatusDot(context: Context) : View(context) {
 }
 
 private class OverlayDragHandle(context: Context) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFCCCCCC.toInt() }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val radius = 2.2f * resources.displayMetrics.density
     private val spacing = 7f * resources.displayMetrics.density
     init { isClickable = true }
+    fun setHandleColor(color: Int) {
+        if (paint.color != color) { paint.color = color; invalidate() }
+    }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         for (index in -1..1) {

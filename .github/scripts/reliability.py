@@ -6,6 +6,7 @@ import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+from neutral_screenshot import assert_neutral_dark, assert_system_selected, platform_roles, two_system_palettes
 
 
 def adb(*args, binary=False):
@@ -92,41 +93,119 @@ def job(pkg, name):
     return any(re.match(r"\s*JOB #", line) and pkg + "/" in line and name in line for line in text.splitlines())
 
 
-def tap_target(pkg, label):
+def tap_target(pkg, label, scroll=False):
     deadline = time.monotonic() + 40
     while time.monotonic() < deadline:
         try:
             shell("rm -f /sdcard/reliability.xml; uiautomator dump /sdcard/reliability.xml")
             root = ET.fromstring(shell("cat /sdcard/reliability.xml"))
             hits = [n for n in root.iter("node") if n.get("package") == pkg
-                    and label in (n.get("text"), n.get("content-desc"))]
+                    and any((value or "").split("\n", 1)[0] == label
+                            for value in (n.get("text"), n.get("content-desc")))]
             if hits:
                 x1, y1, x2, y2 = map(int, re.findall(r"\d+", hits[-1].get("bounds")))
                 assert x2 > x1 and y2 > y1, "empty control"
                 return ((x1 + x2) // 2, (y1 + y2) // 2)
         except (subprocess.CalledProcessError, ET.ParseError):
             pass
+        if scroll:
+            width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm size"))[-1])
+            shell(f"input swipe {width // 2} {height * 3 // 4} {width // 2} {height // 3} 300")
         time.sleep(1)
     raise AssertionError("missing control " + label)
 
 
-def ui_variant(pkg, out, label):
+def ui_variant(pkg, out, labels):
     """Actual dark/large-font screenshot and accessible named control, then restore settings."""
     out = Path(out)
     old_scale = shell("settings get system font_scale")
     try:
+        shell("cmd uimode night no")
+        time.sleep(4)
+        wait(lambda: focus() == pkg, "activity left foreground in light mode", 45)
+        for label in labels:
+            tap_target(pkg, label)
+        screenshot(out, "light-home")
+        assert_system_selected(out / "light-home.png", platform_roles(pkg))
+        def palette_capture(index):
+            shell(f"am start -W -n {pkg}/.SettingsActivity -a com.bcam.app.OPEN_HOME")
+            wait(lambda: focus()==pkg, "palette recreation lost BCam", 30)
+            tap_target(pkg,"Ready to record")
+            name=f"system-palette-{index}"
+            screenshot(out,name)
+            return out/(name+".png")
+        two_system_palettes(pkg,palette_capture)
         shell("cmd uimode night yes")
         shell("settings put system font_scale 1.3")
         time.sleep(5)
         wait(lambda: focus() == pkg, "activity left foreground after configuration change", 45)
-        tap_target(pkg, label)  # Find, do not activate.
+        for label in labels:
+            tap_target(pkg, label)  # Find, do not activate.
         screenshot(out, "dark-large-font")
+        assert_neutral_dark(out / "dark-large-font.png", platform=platform_roles(pkg), require_selected=True)
     finally:
         shell("settings " + ("delete system font_scale" if old_scale == "null" else "put system font_scale " + old_scale))
         shell("cmd uimode night no")
         time.sleep(4)
         wait(lambda: focus() == pkg, "activity did not return after restoring settings", 45)
 
+
+def settings_tour(pkg, out):
+    """Use named controls on the real release, retaining both system theme variants."""
+    out = Path(out)
+    old_scale = shell("settings get system font_scale")
+    def tap(label, scroll=False):
+        x, y = tap_target(pkg, label, scroll=scroll)
+        shell(f"input tap {x} {y}")
+        time.sleep(1.5)
+    def tour(prefix):
+        tap("Settings")
+        tap_target(pkg, "General")
+        tap_target(pkg, "Recording")
+        screenshot(out, prefix + "-settings")
+        tap("Recording")
+        tap_target(pkg, "Resolution", scroll=True)
+        screenshot(out, prefix + "-recording")
+        # Verify the real Back route and the other settings group.
+        shell("input keyevent BACK")
+        time.sleep(1.5)
+        tap("Audio & files", scroll=True)
+        tap_target(pkg, "Sound")
+        screenshot(out, prefix + "-audio-files")
+        tap("Sound")
+        tap_target(pkg, "On")
+        tap_target(pkg, "Off")
+        shell("input keyevent BACK")  # dismiss the unchanged choice
+        time.sleep(1)
+        tap_target(pkg, "New file every", scroll=True)
+        shell("input keyevent BACK")
+        time.sleep(1.5)
+        tap("About & updates", scroll=True)
+        tap_target(pkg, "Experimental updates", scroll=True)
+        screenshot(out, prefix + "-updates")
+        roles = platform_roles(pkg)
+        if prefix.startswith("dark"):
+            for page in ("settings", "recording", "audio-files"):
+                assert_neutral_dark(out / (prefix + "-" + page + ".png"), platform=roles,
+                                    require_selected=True)
+            assert_neutral_dark(out / (prefix + "-updates.png"), require_group=False, platform=roles)
+        else:
+            assert_system_selected(out / (prefix + "-settings.png"), roles)
+        tap("Home")
+        tap_target(pkg, "Ready to record")
+
+    try:
+        shell("cmd uimode night no")
+        time.sleep(4)
+        tour("light")
+        shell("cmd uimode night yes")
+        shell("settings put system font_scale 1.3")
+        time.sleep(5)
+        tour("dark-large")
+    finally:
+        shell("settings " + ("delete system font_scale" if old_scale == "null" else "put system font_scale " + old_scale))
+        shell("cmd uimode night no")
+        time.sleep(4)
 
 def quit_app(pkg, out, services=(), jobs=(), point=None, wake_check=False):
     """Tap the actual Quit affordance. Never force-stop to fake successful cleanup."""
@@ -167,18 +246,20 @@ def quit_app(pkg, out, services=(), jobs=(), point=None, wake_check=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("baseline", "quit", "ui"))
+    parser.add_argument("mode", choices=("baseline", "quit", "ui", "settings"))
     parser.add_argument("package")
     parser.add_argument("output", type=Path)
     parser.add_argument("--component")
     parser.add_argument("--action")
     parser.add_argument("--service", action="append", default=[])
     parser.add_argument("--job", action="append", default=[])
-    parser.add_argument("--label", default="Quit")
+    parser.add_argument("--label", action="append", default=[])
     args = parser.parse_args()
     if args.mode == "baseline":
         baseline(args.package, args.component, args.output, args.action)
     elif args.mode == "ui":
-        ui_variant(args.package, args.output, args.label)
+        ui_variant(args.package, args.output, args.label or ["Quit"])
+    elif args.mode == "settings":
+        settings_tour(args.package, args.output)
     else:
         quit_app(args.package, args.output, args.service, args.job)

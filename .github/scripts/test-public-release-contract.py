@@ -7,6 +7,53 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 class PublicReleaseContract(unittest.TestCase):
+    def test_emulator_validation_is_manual_only(self):
+        validation = (ROOT / '.github/workflows/validate-pr.yml').read_text()
+        self.assertIn('  workflow_dispatch:', validation)
+        self.assertIn("  emulator:\n    # Real-device verification is preferred; opt in to emulator runtime testing manually.\n    if: github.event_name == 'workflow_dispatch'", validation)
+        self.assertIn('testDebugUnitTest', validation)
+        self.assertIn('android-emulator-runner', validation)
+
+    def test_curated_release_notes_are_bounded_and_shared_by_both_channels(self):
+        import subprocess
+        import release_notes
+        source = (ROOT / "RELEASE_NOTES.md").read_bytes()
+        validated = release_notes.validate(source, "Experimental")
+        stable = release_notes.validate(source, "Stable")
+        self.assertNotEqual(validated, stable)
+        self.assertNotIn("## Stable", validated)
+        self.assertNotIn("## Experimental", stable)
+        self.assertGreaterEqual(len(validated.splitlines()), 3)
+        build = (ROOT / ".github/workflows/build.yml").read_text()
+        self.assertIn("python3 .github/scripts/release_notes.py RELEASE_NOTES.md", build)
+        self.assertIn("What's new", build)
+        self.assertNotIn("git log", build)
+        result = subprocess.run(["python3", str(ROOT / ".github/scripts/release_notes.py"),
+                                 str(ROOT / "RELEASE_NOTES.md"), "Experimental"], capture_output=True, text=True, check=True)
+        self.assertEqual(validated, result.stdout.rstrip("\n"))
+        for bad in (b"", b"- Fixed: only one", b"- raw commit\n- raw commit\n- raw commit",
+                    b"- Fixed: A\n- Improved: B\n- Fixed: A",
+                    b"- Fixed: A\n- Improved: B\n- Changed: \x00",
+                    b"- Added: " + b"a"*4097,
+                    source.replace(b"## Experimental", b"## Unknown"),
+                    source.replace(b"## Stable", b"## Experimental"),
+                    source.replace(b"- Changed:", b"- ") ):
+            with self.assertRaises(ValueError):
+                release_notes.validate(bad, "Stable")
+
+    def test_valid_other_channel_cannot_hide_invalid_bullets(self):
+        import release_notes
+        good = b"- Fixed: A\n- Improved: B\n- Changed: C"
+        def both(experimental, stable):
+            return b"## Experimental\n"+experimental+b"\n\n## Stable\n"+stable
+        for invalid in (b"- Fixed: A", b"- Fixed: A\n- Improved: B\n- Fixed: A",
+                        b"- Fixed: A\n- Improved: B\n- Changed: \x00",
+                        b"- Fixed: A\n- Improved: B\n- Added: "+b"a"*221,
+                        b"\n".join(b"- Fixed: "+str(i).encode() for i in range(9))):
+            for a,b in ((good,invalid),(invalid,good)):
+                with self.assertRaises(ValueError):
+                    release_notes.validate(both(a,b),"Experimental")
+
     def test_token_free_source(self):
         for p in (ROOT / '.github/workflows').glob('*.yml'):
             source = p.read_text()
@@ -16,9 +63,19 @@ class PublicReleaseContract(unittest.TestCase):
 
     def test_runtime_uses_public_release_adapter(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
-        versions = re.findall(r'dev.n2k02:updater:(\d+\.\d+\.\d+)', build)
-        self.assertTrue(versions)
-        self.assertTrue(all(tuple(map(int, v.split('.'))) >= (0, 1, 34) for v in versions))
+        versions = re.findall(r'\bimplementation\s*\(\s*"dev\.n2k02:updater:([^"]+)"\s*\)', build)
+        self.assertEqual(versions, ["0.1.0-exp-3de2e7f2c331"])
+        self.assertIn("e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f", build)
+        self.assertIn("0.1.0-exp-504f687a4a62", build)
+        self.assertIn("298842d3409e41eabb88a9b21e39bf59fed641d81588f48f4f8a75f93d39d8ed", build)
+        self.assertIn('dependsOn(verifySharedUpdateArtifacts)', build)
+        self.assertIn('Triple("networkcore-updater", verifiedNetworkCoreVersion, verifiedNetworkCoreSha256)', build)
+        self.assertIn('check(selected.none { it.name == "networkcore" })', build)
+        self.assertIn('includeModule("dev.n2k02", "networkcore-updater")', (ROOT / 'settings.gradle.kts').read_text())
+        self.assertIn('isTransitive = false', build)
+        self.assertIn('debugRuntimeClasspath', build)
+        self.assertIn('releaseRuntimeClasspath', build)
+        self.assertIn('check(actualSha == expectedSha)', build)
         for p in (ROOT / 'app/src').rglob('*.kt'):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))

@@ -17,56 +17,104 @@ import org.tensorflow.lite.Interpreter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Recognises everyday things in a picture. EfficientDet-Lite0 (Apache-2.0) is part of the app and
  * runs on the phone's processor, so no picture is ever sent anywhere and it works without internet.
  */
 internal class VideoRecognizer(context: Context) : AutoCloseable {
-    private val interpreter = Interpreter(
-        context.assets.open(MODEL).use { it.readBytes() }.let { bytes ->
-            ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).apply { put(bytes); rewind() }
-        }, Interpreter.Options().setNumThreads(2))
+    private val modelBuffer = ModelBuffers.load(
+        mapped = {
+            context.assets.openFd(MODEL).use { asset ->
+                asset.createInputStream().use { stream ->
+                    ModelBuffers.map(stream.channel, asset.startOffset, asset.declaredLength)
+                }
+            }
+        },
+        stream = { context.assets.open(MODEL) },
+        onMode = { mode, bytes -> Log.i(TAG, "Model buffer mode=$mode bytes=$bytes") },
+    )
+    private val interpreter = Interpreter(modelBuffer, Interpreter.Options().setNumThreads(2))
     private val input = ByteBuffer.allocateDirect(SIDE * SIDE * 3).order(ByteOrder.nativeOrder())
-    private val pixels = IntArray(SIDE * SIDE)
+    // Only allocate the 400 KiB Java array for an unsupported bitmap/native fallback.
+    private val pixels by lazy { IntArray(SIDE * SIDE) }
+    internal var directTensorFrames = 0
+        private set
+    internal var fallbackTensorFrames = 0
+        private set
+    // One recognizer runs serially on the tagging worker; keep tensor storage across frames.
+    private val places = Array(1) { Array(RESULTS) { FloatArray(4) } }
+    private val kinds = Array(1) { FloatArray(RESULTS) }
+    private val certainty = Array(1) { FloatArray(RESULTS) }
+    private val count = FloatArray(1)
+    private val batch = VideoTensorBatch(NAMES)
+    private val singlePictureAccepted by lazy { IntArray(RESULTS) }
+    private val inputs = arrayOf<Any>(input)
+    private val outputs: Map<Int, Any> = mapOf(0 to places, 1 to kinds, 2 to certainty, 3 to count)
 
     /** What is in [picture], and how bright it is. */
-    fun look(picture: Bitmap): Pair<List<Seen>, Int> {
+    private fun sample(picture: Bitmap): Int {
         val small = Bitmap.createScaledBitmap(picture, SIDE, SIDE, true)
-        small.getPixels(pixels, 0, SIDE, 0, 0, SIDE, SIDE)
-        if (small !== picture) small.recycle()
-        input.rewind()
-        pixels.forEach { p ->
-            input.put((p shr 16).toByte())
-            input.put((p shr 8).toByte())
-            input.put(p.toByte())
-        }
-        input.rewind()
-        val places = Array(1) { Array(RESULTS) { FloatArray(4) } }
-        val kinds = Array(1) { FloatArray(RESULTS) }
-        val certainty = Array(1) { FloatArray(RESULTS) }
-        val count = FloatArray(1)
-        interpreter.runForMultipleInputsOutputs(arrayOf<Any>(input), mapOf(0 to places, 1 to kinds, 2 to certainty, 3 to count))
-        val seen = (0 until count[0].toInt().coerceIn(0, RESULTS)).mapNotNull { i ->
+        val brightness = try {
+            // getPixels converts to unpremultiplied sRGB. The direct path is equivalent only
+            // for sRGB RGBA_8888 with all alpha bytes opaque; Rust checks every alpha.
+            input.rewind()
+            val direct = if (small.config == Bitmap.Config.ARGB_8888 && small.colorSpace?.isSrgb == true && NativeApp.AVAILABLE) {
+                try { NativeApp.packBitmap(small, input) } catch (_: LinkageError) { -1 } catch (_: RuntimeException) { -1 }
+            } else -1
+            if (direct >= 0) {
+                directTensorFrames++
+                input.rewind()
+                direct
+            } else {
+                fallbackTensorFrames++
+                small.getPixels(pixels, 0, SIDE, 0, 0, SIDE, SIDE)
+                PixelPreparation.fill(pixels, input)
+            }
+        } finally { if (small !== picture) small.recycle() }
+        // The interpreter overwrites all output tensors. Reset count defensively.
+        count[0] = 0f
+        interpreter.runForMultipleInputsOutputs(inputs, outputs)
+        return brightness
+    }
+
+    /** Single-picture diagnostics retain the original model-output contract.
+     * Video scans use the raw tensor batch, never this per-picture object path. */
+    fun look(picture: Bitmap): Pair<List<Seen>, Int> {
+        val brightness = sample(picture)
+        val valid = DetectionOutputs.select(kinds[0], certainty[0], count[0], NAMES.size, singlePictureAccepted)
+        val seen = (0 until valid).mapNotNull { index ->
+            val i = singlePictureAccepted[index]
             NAMES.getOrNull(kinds[0][i].toInt())?.takeIf(String::isNotEmpty)?.let { Seen(it, certainty[0][i]) }
         }
-        return seen to VideoTagPolicy.brightness(pixels)
+        return seen to brightness
     }
 
     /** Looks at a few moments of the video. Null when it can't be opened. */
-    fun look(context: Context, video: RecordedVideo): VideoTags? {
+    fun look(context: Context, video: RecordedVideo, stop: () -> Boolean = { false }): VideoTags? {
         val source = MediaMetadataRetriever()
         try {
             if (video.file != null) source.setDataSource(video.file.absolutePath) else source.setDataSource(context, video.uri)
             val duration = source.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null
-            val results = VideoTagPolicy.moments(duration).mapNotNull { at ->
+            batch.reset()
+            val sampling = VideoTagPolicy.sampleTimesUs(duration) ?: return null
+            for (at in sampling) {
+                if (stop()) return null
                 val option = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                val picture = if (Build.VERSION.SDK_INT >= 27) source.getScaledFrameAtTime(at * 1000, option, 640, 640)
-                    else source.getFrameAtTime(at * 1000, option)
-                picture?.let { look(it).also { _ -> picture.recycle() } }
+                val picture = if (Build.VERSION.SDK_INT >= 27) source.getScaledFrameAtTime(at, option, 640, 640)
+                    else source.getFrameAtTime(at, option)
+                if (picture != null) {
+                    try {
+                        val brightness = sample(picture)
+                        batch.append(kinds[0], certainty[0], count[0], brightness)
+                    } finally { picture.recycle() }
+                }
+                if (stop()) return null
             }
-            if (results.isEmpty()) return null
-            return VideoTagPolicy.tags(results.map { it.first }, results.map { it.second })
+            val tags = batch.finish()
+            if (batch.rankedNatively) Log.i(TAG, "Video tensor batch ranked natively")
+            return tags
         } catch (error: Exception) {
             Log.w(TAG, "A video could not be looked at", error)
             return null
@@ -115,23 +163,23 @@ internal object VideoTagStore {
 /** Looks at new videos once the camera is off and the battery isn't low. */
 class VideoTagService : JobService() {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "video-tags") }
-    @Volatile private var stopped = false
+    private val generation = AtomicLong()
 
     override fun onStartJob(params: JobParameters): Boolean {
-        stopped = false
+        val token = generation.incrementAndGet()
         worker.execute {
             // Background priority: the phone's small cores are plenty for this.
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-            val later = runCatching { work(this) { stopped || RecordService.isRunning } }
+            val later = runCatching { work(this) { generation.get() != token || RecordService.isRunning } }
                 .onFailure { Log.w("BCam", "Videos could not be looked at", it) }.getOrDefault(false)
-            if (!stopped) jobFinished(params, later)
+            if (generation.get() == token) jobFinished(params, later)
         }
         return true
     }
 
-    override fun onStopJob(params: JobParameters): Boolean { stopped = true; return true }
+    override fun onStopJob(params: JobParameters): Boolean { generation.incrementAndGet(); return true }
 
-    override fun onDestroy() { stopped = true; worker.shutdown(); super.onDestroy() }
+    override fun onDestroy() { generation.incrementAndGet(); worker.shutdown(); super.onDestroy() }
 
     companion object {
         private const val JOB_ID = 51
@@ -148,9 +196,15 @@ class VideoTagService : JobService() {
                 fresh.forEach { video ->
                     if (stop()) return true
                     val began = SystemClock.elapsedRealtime()
-                    val tags = recognizer.look(context, video) ?: VideoTags(emptyList(), dark = false)
-                    VideoTagStore.put(context, video.name, tags)
-                    Log.i("BCam", "Looked at a video in ${SystemClock.elapsedRealtime() - began} ms: ${tags.things.size} things, dark ${tags.dark}")
+                    var cancelled = false
+                    val tags = recognizer.look(context, video) {
+                        if (stop()) cancelled = true
+                        cancelled
+                    }
+                    if (cancelled || stop()) return true
+                    val completed = tags ?: VideoTags(emptyList(), dark = false)
+                    VideoTagStore.put(context, video.name, completed)
+                    Log.i("BCam", "Looked at a video in ${SystemClock.elapsedRealtime() - began} ms: ${completed.things.size} things, dark ${completed.dark}")
                 }
             }
             return false

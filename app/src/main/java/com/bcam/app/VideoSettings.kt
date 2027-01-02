@@ -37,9 +37,14 @@ data class VideoSettings(
         else -> if (hevc) 0.08 else 0.14
     }
 
-    fun videoBitrate(width: Int, height: Int, fps: Int, hevc: Boolean): Int =
-        (width.toLong() * height * fps * bitsPerPixel(hevc)).toLong()
+    fun videoBitrate(width: Int, height: Int, fps: Int, hevc: Boolean, native: Boolean = true): Int {
+        if (native && NativeApp.AVAILABLE) {
+            val result = try { NativeApp.recordBitrate(width,height,fps,quality,hevc) } catch (_: LinkageError) { -1 }
+            if (result >= 0) return result
+        }
+        return (width.toLong() * height * fps * bitsPerPixel(hevc)).toLong()
             .coerceIn(1_000_000L, MAX_BITRATE.toLong()).toInt()
+    }
 
     /** Video plus sound for a 16:9 picture at [resolution]; the camera may use a smaller size. */
     fun expectedBitsPerSecond(hevc: Boolean = preferHevc): Long =

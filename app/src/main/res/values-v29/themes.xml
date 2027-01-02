@@ -13,8 +13,9 @@
     <!-- Opaque standalone updater; recording/settings keep their translucent theme. -->
     <style name="Theme.BCam.Updates" parent="@android:style/Theme.DeviceDefault.DayNight">
         <item name="android:windowIsTranslucent">false</item>
-        <item name="android:windowBackground">?android:attr/colorBackground</item>
+        <item name="android:windowBackground">@color/n2k02_window_background</item>
         <item name="android:windowNoTitle">true</item>
+        <item name="android:colorAccent">@color/n2k02_control_accent</item>
         <item name="android:windowActionBar">false</item>
     </style>
 </resources>

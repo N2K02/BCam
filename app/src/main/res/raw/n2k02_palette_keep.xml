@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keep shared public platform roles available to Android overlays/XML even in R8 releases. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@color/n2k02_control_accent,@color/n2k02_selected_container,@color/n2k02_on_selected_container,@color/n2k02_window_background,@color/n2k02_surface_container,@color/n2k02_on_surface,@color/n2k02_on_surface_variant" />

@@ -5,6 +5,7 @@ import android.text.format.DateUtils
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,7 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -27,6 +28,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import dev.n2k02.theme.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
@@ -160,38 +163,30 @@ private fun RecorderCard(
         }
     }
     val live = status.phase == RecordingStatus.Phase.RECORDING
-    Card(
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(12.dp).background(
-                    when {
-                        live -> MaterialTheme.colorScheme.error
-                        status.active -> MaterialTheme.colorScheme.tertiary
-                        else -> MaterialTheme.colorScheme.outline
-                    }, CircleShape))
-                Text(HomeText.title(status.phase), style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                if (live || (status.phase == RecordingStatus.Phase.PAUSED && status.frozenMs > 0L)) {
-                    Text(HomeText.clock(elapsed), style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.primary)
-                }
+    N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+            val tone = when (status.phase) {
+                RecordingStatus.Phase.RECORDING -> N2K02DashboardTone.ERROR
+                RecordingStatus.Phase.PAUSED -> N2K02DashboardTone.WARN
+                RecordingStatus.Phase.IDLE -> N2K02DashboardTone.NEUTRAL
+                else -> N2K02DashboardTone.INFO
             }
-            Text(
-                when {
+            N2K02DashboardSectionHeader(
+                title = "Recorder", icon = Icons.Rounded.Videocam, tone = tone,
+                status = HomeText.title(status.phase), statusTone = tone,
+                subtitle = when {
                     status.detail.isNotBlank() -> status.detail
                     status.active && status.part > 1 -> "File ${status.part} of this session"
                     else -> setup
-                },
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            space?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            )
+            val showElapsed = live || (status.phase == RecordingStatus.Phase.PAUSED && status.frozenMs > 0L)
+            val metrics = buildList {
+                if (showElapsed) add(N2K02DashboardMetricItem("Elapsed", HomeText.clock(elapsed), Icons.Rounded.Schedule, tone))
+                space?.let { add(N2K02DashboardMetricItem("Recording capacity", it, Icons.Rounded.Storage)) }
             }
+            if (metrics.isNotEmpty()) N2K02DashboardMetricGrid(metrics)
             if (!status.active) {
-                Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = onStart, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Icon(Icons.Rounded.FiberManualRecord, contentDescription = null)
                     Spacer(Modifier.size(8.dp))
                     Text("Start recording")
@@ -199,23 +194,32 @@ private fun RecorderCard(
             } else {
                 val saving = status.phase == RecordingStatus.Phase.SAVING
                 val paused = status.phase == RecordingStatus.Phase.PAUSED
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    FilledTonalButton(onClick = if (paused) onResume else onPause, enabled = !saving,
-                        modifier = Modifier.weight(1f)) {
-                        Icon(if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, contentDescription = null)
-                        Spacer(Modifier.size(8.dp))
-                        Text(if (paused) "Resume" else "Pause")
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val stacked = maxWidth < 320.dp || LocalDensity.current.fontScale >= 1.3f
+                    val pauseControl: @Composable (Modifier) -> Unit = { modifier ->
+                        FilledTonalButton(onClick = if (paused) onResume else onPause, enabled = !saving,
+                            modifier = modifier.heightIn(min = 48.dp)) {
+                            Icon(if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, contentDescription = null)
+                            Spacer(Modifier.size(8.dp))
+                            Text(if (paused) "Resume" else "Pause")
+                        }
                     }
-                    Button(onClick = onStop, enabled = !saving, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Stop, contentDescription = null)
-                        Spacer(Modifier.size(8.dp))
-                        Text("Stop and save")
+                    val stopControl: @Composable (Modifier) -> Unit = { modifier ->
+                        Button(onClick = onStop, enabled = !saving, modifier = modifier.heightIn(min = 48.dp)) {
+                            Icon(Icons.Rounded.Stop, contentDescription = null)
+                            Spacer(Modifier.size(8.dp))
+                            Text("Stop and save")
+                        }
+                    }
+                    if (stacked) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pauseControl(Modifier.fillMaxWidth()); stopControl(Modifier.fillMaxWidth())
+                    } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        pauseControl(Modifier.weight(1f)); stopControl(Modifier.weight(1f))
                     }
                 }
                 Text("Opening Settings stops and saves the recording.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        }
     }
 }
 
@@ -230,6 +234,9 @@ private fun VideoRow(video: RecordedVideo, contents: String?, onOpen: () -> Unit
         video.durationMs.takeIf { it > 0L }?.let(HomeText::clock),
         Formatter.formatShortFileSize(context, video.sizeBytes),
     ).joinToString(" · ")
+    Surface(shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
     ListItem(
         headlineContent = {
             Text(DateUtils.formatDateTime(context, video.takenAt,
@@ -258,5 +265,7 @@ private fun VideoRow(video: RecordedVideo, contents: String?, onOpen: () -> Unit
             }
         },
         modifier = Modifier.clickable(onClickLabel = "Play video", onClick = onOpen),
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     )
+    }
 }

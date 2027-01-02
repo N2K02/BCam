@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Keep recording in the background -->
+    <!-- Updater is manual-only until the host's real installation lease is proven. -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" tools:node="remove" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -24,6 +27,8 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="BCam">
+        <meta-data android:name="moe.shizuku.client.V3_SUPPORT" tools:node="remove" />
+
 
         <!-- No UI: tapping the icon starts recording and the screen closes immediately. -->
         <activity

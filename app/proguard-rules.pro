@@ -6,3 +6,6 @@
 # The recognition runtime is called from, and looks things up by name in, native code.
 -keep class org.tensorflow.lite.** { *; }
 -dontwarn org.tensorflow.lite.**
+
+# Preserve checked JNI names for the optional Rust implementation.
+-keep class com.bcam.app.NativeApp { *; }

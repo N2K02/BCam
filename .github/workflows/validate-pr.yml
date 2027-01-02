@@ -3,6 +3,7 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -31,6 +32,8 @@ jobs:
           fi
 
   emulator:
+    # Real-device verification is preferred; opt in to emulator runtime testing manually.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     env:
       N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}

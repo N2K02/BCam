@@ -110,7 +110,11 @@ class RecordingInstrumentedTest {
             android.util.Log.i("BCam", "One picture took ${SystemClock.elapsedRealtime() - began} ms")
             assertEquals("cat", seen.maxBy { it.certainty }.name)
             assertTrue("brightness $brightness", brightness in 60..200)
+            assertTrue("native app library available", NativeApp.AVAILABLE)
+            assertEquals("Real recognizer used bounded direct bitmap path", 2, recognizer.directTensorFrames)
+            assertEquals("No fallback Java pixel array needed", 0, recognizer.fallbackTensorFrames)
         }
+        cat.recycle()
     }
 
     @Test fun finishedVideoGetsLookedAtOnce() {

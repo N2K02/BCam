@@ -74,7 +74,6 @@ class RecordService : Service() {
         const val ACTION_PAUSE = "com.bcam.app.PAUSE"
         const val ACTION_RESUME = "com.bcam.app.RESUME"
 
-        private const val MAX_FILE_BYTES = 3_900_000_000L // stay under the 4 GB MP4 limit
         private const val CHANNEL = "recording"
         private const val NOTIF_ID = 1
         private const val RETRY_MS = 3000L
@@ -192,9 +191,9 @@ class RecordService : Service() {
     private val safetyCheck = object : Runnable {
         override fun run() {
             if (stopped || stopIfSessionExpired()) return
-            val state = phoneState()
-            stopReason(state)?.let { reason -> stopForSafety(reason); return }
-            easeOff(state)
+            val plan = recordingPlan(phoneState())
+            plan.stopReason?.let { reason -> stopForSafety(reason); return }
+            easeOff(plan.quality)
             h.postDelayed(this, RecordingSafetyPolicy.CHECK_MS)
         }
     }
@@ -239,10 +238,11 @@ class RecordService : Service() {
                     sessionLimit = limit
                     autoStop.run()
                     if (stopped) return@post
-                    val state = phoneState()
-                    stopReason(state)?.let { reason -> stopForSafety(reason); return@post }
+                    val plan = recordingPlan(phoneState())
+                    if (plan.nativeUsed) Log.i(TAG, "Native recording policy active")
+                    plan.stopReason?.let { reason -> stopForSafety(reason); return@post }
                     quality = AutoQualityPolicy.Level.CHOSEN
-                    easeOff(state)
+                    easeOff(plan.quality)
                     startPart()
                     h.postDelayed(safetyCheck, RecordingSafetyPolicy.CHECK_MS)
                 }
@@ -614,7 +614,7 @@ class RecordService : Service() {
             // Parts are cut by size, sized to about the chosen length: Android can only switch to
             // the next file without stopping the camera when a size limit is reached.
             bitsPerSecond = bitrate.toLong() + if (audio) VideoSettings.AUDIO_BITRATE else 0
-            val segmentBytes = (bitsPerSecond / 8 * settings.segmentMinutes * 60).coerceIn(50_000_000L, MAX_FILE_BYTES)
+            val segmentBytes = RecordingSafetyPolicy.segmentBytes(bitsPerSecond, settings.segmentMinutes)
             r.setMaxFileSize(segmentBytes)
             r.setOnInfoListener { mr, what, _ ->
                 when (what) {
@@ -777,17 +777,14 @@ class RecordService : Service() {
     }
 
     /** Why recording must stop now (storage or battery nearly gone, too hot), or null when it can go on. */
-    private fun stopReason(state: PhoneState): String? = RecordingSafetyPolicy.stopReason(
-        freeBytes = state.freeBytes, bitsPerSecond = bitsPerSecond, batteryPercent = state.batteryPercent,
-        plugged = state.plugged, thermalStatus = state.thermal,
+    private fun recordingPlan(state: PhoneState): RecordingSafetyPolicy.Plan = RecordingSafetyPolicy.plan(
+        state.freeBytes, bitsPerSecond, state.batteryPercent, state.plugged, state.thermal,
     )
 
     /** Go on with lighter video when the phone struggles. A running file is saved and a new one begun. */
-    private fun easeOff(state: PhoneState) {
+    private fun easeOff(wanted: AutoQualityPolicy.Level) {
         val chosen = VideoSettings.load(this)
         if (!chosen.automaticQuality || paused || waitingForResume) return
-        val wanted = AutoQualityPolicy.level(state.thermal, state.batteryPercent, state.plugged,
-            RecordingSafetyPolicy.remainingMs(state.freeBytes, bitsPerSecond))
         val lighter = AutoQualityPolicy.next(chosen, quality, wanted)
         if (wanted > quality) quality = wanted
         if (lighter == null) return
