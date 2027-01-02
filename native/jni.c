@@ -102,3 +102,25 @@ JNIEXPORT jint JNICALL Java_com_bcam_app_NativeApp_recordBitrate(JNIEnv *env,jcl
 JNIEXPORT jlong JNICALL Java_com_bcam_app_NativeApp_recordQuality(JNIEnv *env,jclass c,jint resolution,jint fps,jint quality,jint level){
     (void)env;(void)c;return record_quality(resolution,fps,quality,level);
 }
+
+extern int32_t video_rank_facets(const int32_t*,size_t,const int32_t*,size_t,int32_t,int32_t,int32_t*);
+JNIEXPORT jint JNICALL Java_com_bcam_app_NativeApp_rankFacets(JNIEnv *env,jclass c,jintArray ids,jintArray rows,jint keys,jint dark,jintArray output){
+    (void)c;if(!ids||!rows||!output||(*env)->GetArrayLength(env,output)!=6||keys<0||keys>256)return -1;
+    jsize n=(*env)->GetArrayLength(env,ids),m=(*env)->GetArrayLength(env,rows);
+    if(n<0||n>8192||m<0||m>2048)return -1;
+    jint packed[8192],sizes[2048],out[6];
+    if(n)(*env)->GetIntArrayRegion(env,ids,0,n,packed);
+    if(m)(*env)->GetIntArrayRegion(env,rows,0,m,sizes);
+    if((*env)->ExceptionCheck(env))return -1;
+    jint count=video_rank_facets(packed,(size_t)n,sizes,(size_t)m,keys,dark,out);
+    if(count>0&&count<=6)(*env)->SetIntArrayRegion(env,output,0,count,out);
+    return (*env)->ExceptionCheck(env)?-1:count;
+}
+extern int32_t video_sample_times(int64_t,int64_t*);
+JNIEXPORT jlongArray JNICALL Java_com_bcam_app_NativeApp_sampleTimes(JNIEnv *env,jclass c,jlong duration){
+    (void)c;int64_t values[8];jint n=video_sample_times(duration,values);if(n<1||n>8)return NULL;
+    jlong out[8];for(int i=0;i<n;i++)out[i]=(jlong)values[i];
+    jlongArray result=(*env)->NewLongArray(env,n);
+    if(result)(*env)->SetLongArrayRegion(env,result,0,n,out);
+    return (*env)->ExceptionCheck(env)?NULL:result;
+}

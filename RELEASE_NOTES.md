@@ -1,7 +1,7 @@
 ## Experimental
-- Improved: Rust image packing calculates brightness once per 16-pixel block.
-- Improved: RGB and padded RGBA recognition preserve exact pixel order and opacity validation.
-- Added: Regression coverage for sampled brightness, row padding and nonopaque pixels.
+- Improved: Rust ranks video filters from distinct labels and preserves the existing alphabetical tie order.
+- Fixed: Video recognition frame times cannot overflow on corrupted duration metadata.
+- Added: Regression coverage for duplicate labels, dark markers and extreme recording durations.
 
 ## Stable
 - Improved: Recording safety, automatic quality adjustment and file size limits use a more consistent recorder policy.

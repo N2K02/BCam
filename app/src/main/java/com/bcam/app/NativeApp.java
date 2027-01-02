@@ -11,6 +11,8 @@ public final class NativeApp {
     public static native int packRgb(int[] pixels, java.nio.ByteBuffer output);
     /** Raw 8×25 model tensors, count and brightness; one reusable batch per video. */
     public static native int rankModelVideo(float[] kinds, float[] scores, float[] counts, int[] brightness, int frames, int[] classes, int[] result);
+    public static native int rankFacets(int[] ids,int[] rows,int keys,int darkId,int[] result);
+    public static native long[] sampleTimes(long durationMs);
     public static native int rankVideo(int[] ids, float[] scores, int[] counts, int[] brightness, int[] result);
     public static native int filterDetections(float[] kinds, float[] scores, float count, int classes, int[] out);
     public static native int recordPlan(long freeBytes, long bits, int battery, boolean present, boolean plugged, int heat);

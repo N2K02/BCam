@@ -20,10 +20,40 @@ internal data class VideoTags(val things: List<String>, val dark: Boolean) {
         }
 
         /** The names to filter by, commonest first, leaving out anything that is in every video. */
-        fun filters(all: Collection<VideoTags>): List<String> {
+        fun filters(all: Collection<VideoTags>, native: Boolean = true): List<String> {
+            if (native && NativeApp.AVAILABLE) nativeFilters(all)?.let { return it }
             val counts = all.flatMap { it.things.distinct() + if (it.dark) listOf(DARK) else emptyList() }.groupingBy { it }.eachCount()
             return counts.entries.filter { it.value < all.size }
                 .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).map { it.key }.take(6)
+        }
+        /** Only sorted local label IDs cross JNI. One count per video; a dark
+         * marker remains separate just as in the original list expression. */
+        private fun nativeFilters(all: Collection<VideoTags>): List<String>? {
+            if (all.size > 2048) return null
+            val names = sortedSetOf<String>()
+            var total = 0
+            for (video in all) {
+                if (video.things.size > 8192-total) return null
+                total += video.things.size
+                names.addAll(video.things)
+                if (video.dark) names.add(DARK)
+                if (names.size > 256) return null
+            }
+            val lexical = names.toList()
+            val map = lexical.withIndex().associate { it.value to it.index }
+            val ids = IntArray(total)
+            val rows = IntArray(all.size)
+            var offset = 0
+            for ((index,video) in all.withIndex()) {
+                rows[index] = if(video.dark) -video.things.size-1 else video.things.size
+                for (name in video.things) ids[offset++]=map.getValue(name)
+            }
+            val out = IntArray(6)
+            val count = try { NativeApp.rankFacets(ids,rows,lexical.size,map[DARK] ?: -1,out) }
+                catch (_: LinkageError) { -1 }
+            if (count !in 0..6 || (0 until count).any { out[it] !in lexical.indices } ||
+                (0 until count).any { i -> (0 until i).any { j -> out[j] == out[i] } }) return null
+            return List(count) { lexical[out[it]] }
         }
     }
 
@@ -44,10 +74,29 @@ internal object VideoTagPolicy {
     private const val DARK_BELOW = 14
 
     /** Moments to look at, never the very first or last frame. */
-    fun moments(durationMs: Long): List<Long> = when {
-        durationMs <= 0L -> listOf(0L)
-        durationMs < PICTURES * 1000L -> (0 until 3).map { durationMs * (2 * it + 1) / 6 }
-        else -> (0 until PICTURES).map { durationMs * (2 * it + 1) / (2 * PICTURES) }
+    fun moments(durationMs: Long): List<Long> {
+        if(durationMs <= 0L) return listOf(0L)
+        val n=if(durationMs<PICTURES*1000L)3 else PICTURES
+        val denominator=2*n
+        // Split the product to avoid overflowing even corrupt metadata.
+        return List(n) { i ->
+            val multiplier=2*i+1
+            durationMs/denominator*multiplier+(durationMs%denominator)*multiplier/denominator
+        }
+    }
+
+    /** Android's decoder consumes microseconds. Reject an unrepresentable
+     * metadata duration instead of wrapping into a negative seek. */
+    fun sampleTimesUs(durationMs: Long, native: Boolean = true): LongArray? {
+        if(durationMs>Long.MAX_VALUE/1000L) return null
+        if(native && NativeApp.AVAILABLE) {
+            val times=try { NativeApp.sampleTimes(durationMs) } catch (_: LinkageError) { null }
+            val n=if(durationMs<=0L)1 else if(durationMs<PICTURES*1000L)3 else PICTURES
+            val max=durationMs.coerceAtLeast(0L)*1000L
+            if(times!=null&&times.size==n&&times.all{it in 0L..max} &&
+                (1 until n).all { times[it]>=times[it-1] }) return times
+        }
+        return moments(durationMs).map{it*1000L}.toLongArray()
     }
 
     /** A thing counts when it is seen twice, or once beyond doubt. */

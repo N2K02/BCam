@@ -417,3 +417,106 @@ pub extern "C" fn record_quality(resolution:i32,fps:i32,quality:i32,level:i32)->
         assert_eq!(record_quality(2160,60,2,2),(720<<32)|(24<<16));
     }
 }
+
+// Video facets: sorted numeric IDs reflect Java lexical order. Ignore
+// duplicate labels within one video, but count a separate dark marker.
+fn rank_facets(ids:&[i32],rows:&[i32],keys:usize,dark:i32,out:&mut [i32])->Option<usize> {
+    if ids.len()>8192||rows.len()>2048||keys>256||out.len()!=6||dark< -1||dark>=keys as i32{return None;}
+    let mut counts=[0u32;256];let mut seen=[0u16;256];let mut offset=0usize;
+    for (i,&row) in rows.iter().enumerate(){
+        let dark_row=row<0;
+        let size=if dark_row {-(i64::from(row))-1}else{i64::from(row)};
+        let size=usize::try_from(size).ok()?;
+        let end=offset.checked_add(size)?;
+        let epoch=(i+1) as u16;
+        for &id in ids.get(offset..end)? {
+            let index=usize::try_from(id).ok()?;
+            if index>=keys{return None;}
+            if seen[index]!=epoch{seen[index]=epoch;counts[index]+=1;}
+        }
+        if dark_row{
+            let index=usize::try_from(dark).ok()?;
+            counts[index]+=1;
+        }
+        offset=end;
+    }
+    if offset!=ids.len(){return None;}
+    let mut best=[0usize;6];let mut n=0usize;
+    for key in 0..keys {
+        if counts[key]==0||counts[key]>=rows.len() as u32{continue;}
+        let mut rank=0usize;
+        while rank<n&&counts[best[rank]]>=counts[key]{rank+=1;}
+        if rank==6 {continue;}
+        if n<6 {n+=1;}
+        for i in (rank+1..n).rev(){best[i]=best[i-1];}
+        best[rank]=key;
+    }
+    for (dest,&key) in out.iter_mut().zip(&best[..n]){*dest=key as i32;}
+    Some(n)
+}
+// SAFETY: JNI bounds and copies both input arrays and a writable six-entry output.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn video_rank_facets(ids:*const i32,n:usize,rows:*const i32,m:usize,keys:i32,dark:i32,out:*mut i32)->i32{
+    if ids.is_null()||rows.is_null()||out.is_null()||n>8192||m>2048||!(0..=256).contains(&keys){return -1;}
+    rank_facets(unsafe{core::slice::from_raw_parts(ids,n)},unsafe{core::slice::from_raw_parts(rows,m)},
+        keys as usize,dark,unsafe{core::slice::from_raw_parts_mut(out,6)}).map(|n|n as i32).unwrap_or(-1)
+}
+fn sample_times(duration_ms:i64,out:&mut [i64;8])->Option<usize>{
+    if duration_ms<=0{out[0]=0;return Some(1);}
+    if duration_ms>i64::MAX/1000{return None;}
+    let n=if duration_ms<8000{3}else{8};
+    // The bound above also ensures the numerator with multiplier <=15 fits.
+    for (i,time) in out[..n].iter_mut().enumerate(){*time=(duration_ms*(2*i+1) as i64/(2*n) as i64)*1000;}
+    Some(n)
+}
+// SAFETY: C supplies exactly eight output longs. Invalid input writes nothing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn video_sample_times(duration_ms:i64,out:*mut i64)->i32 {
+    if out.is_null(){return -1;}
+    let mut values=[0i64;8];
+    let Some(n)=sample_times(duration_ms,&mut values) else{return -1;};
+    unsafe{core::slice::from_raw_parts_mut(out,n)}.copy_from_slice(&values[..n]);
+    n as i32
+}
+#[cfg(test)]mod facet_schedule_tests{
+    use super::*;
+    #[test]fn generated_facet_rank_matches_per_video_reference(){
+        let mut seed=67u64;
+        for videos in 0..=256{
+            let mut rows=Vec::new();let mut ids=Vec::new();let mut counts=[0u32;91];
+            for _ in 0..videos{
+                seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let len=(seed%9) as usize;let dark=seed%5==0;
+                let mut distinct=std::collections::BTreeSet::new();
+                for _ in 0..len {seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    let id=(seed%91) as i32;ids.push(id);distinct.insert(id);}
+                for id in distinct{counts[id as usize]+=1;}
+                if dark{counts[90]+=1;}
+                rows.push(if dark {-(len as i32)-1}else{len as i32});
+            }
+            let mut expected:Vec<_>=(0..91).filter(|&id|counts[id]>0&&counts[id]<videos as u32).collect();
+            expected.sort_by_key(|&id|(core::cmp::Reverse(counts[id]),id));expected.truncate(6);
+            let mut out=[-1;6];let n=rank_facets(&ids,&rows,91,90,&mut out).unwrap();
+            assert_eq!(&out[..n],&expected.iter().map(|&i|i as i32).collect::<Vec<_>>());
+        }
+        let mut out=[-99;6];
+        for (ids,rows,keys,dark) in [(&[0][..],&[2][..],1,-1),(&[1][..],&[1][..],1,-1),
+            (&[][..],&[-1][..],1,-1),(&[][..],&[i32::MIN][..],1,0)] {
+            assert!(rank_facets(ids,rows,keys,dark,&mut out).is_none());
+            assert_eq!(out,[-99;6]);
+        }
+    }
+    #[test]fn frame_schedule_matches_original_sampling_and_rejects_overflow(){
+        for duration in [-100,0,1,2,7999,8000,8001,60_000,i64::MAX/1000]{
+            let mut out=[-99;8];let n=sample_times(duration,&mut out).unwrap();
+            if duration<=0{assert_eq!(&out[..n],&[0]);continue;}
+            let count=if duration<8000{3}else{8};
+            assert_eq!(n,count);
+            for(i,&at)in out[..n].iter().enumerate(){
+                let reference=((i128::from(duration)*(2*i+1) as i128/(2*n) as i128)*1000) as i64;
+                assert_eq!(at,reference);
+            }
+        }
+        let mut out=[-99;8];assert!(sample_times(i64::MAX/1000+1,&mut out).is_none());assert_eq!(out,[-99;8]);
+    }
+}

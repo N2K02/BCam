@@ -65,6 +65,13 @@ public final class NativeProbe extends Instrumentation {
         }
     }
     private static void verify(Class<?> bridge) throws Exception {
+        java.lang.reflect.Method facets=bridge.getMethod("rankFacets",int[].class,int[].class,int.class,int.class,int[].class);
+        int[] facetResult=new int[6];
+        check(((Integer)facets.invoke(null,new int[]{0,0,1,1},new int[]{3,1,0},3,-1,facetResult))==2 &&
+            facetResult[0]==1 && facetResult[1]==0,"video facets native aggregation");
+        java.lang.reflect.Method moments=bridge.getMethod("sampleTimes",long.class);
+        check(java.util.Arrays.equals((long[])moments.invoke(null,8000L),new long[]{500000L,1500000L,2500000L,3500000L,4500000L,5500000L,6500000L,7500000L}),"native frame schedule");
+        check(moments.invoke(null,Long.MAX_VALUE)==null,"corrupted metadata cannot wrap time");
         int[] pixels = new int[102400];
         for (int i=0;i<pixels.length;i++) pixels[i]=i*0xff12a5ab;
         java.nio.ByteBuffer out = java.nio.ByteBuffer.allocateDirect(307200);

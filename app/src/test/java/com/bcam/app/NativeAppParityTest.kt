@@ -36,4 +36,31 @@ class NativeAppParityTest {
         assertEquals(-1, NativeApp.rankVideo(intArrayOf(0), floatArrayOf(.8f), intArrayOf(2), intArrayOf(), IntArray(5)))
         assertEquals(-1, NativeApp.rankVideo(intArrayOf(200), floatArrayOf(.8f), intArrayOf(1), intArrayOf(), IntArray(5)))
     }
+    @Test fun nativeVideoFacetsPreserveDistinctLabelsAndLexicalTies() {
+        if (java.lang.Boolean.getBoolean("n2k02.native.required")) assertTrue(NativeApp.AVAILABLE)
+        assumeTrue(NativeApp.AVAILABLE)
+        val rng=java.util.Random(63)
+        for (size in 0..256) {
+            val all=List(size) {
+                VideoTags(List(rng.nextInt(8)) { if(rng.nextInt(10)==0)VideoTags.DARK else "label_"+rng.nextInt(90) },rng.nextBoolean())
+            }
+            assertEquals(VideoTags.filters(all,false),VideoTags.filters(all))
+        }
+        val huge=List(2049){VideoTags(listOf("person","dog"),it%2==0)}
+        assertEquals(VideoTags.filters(huge,false),VideoTags.filters(huge))
+        val result=IntArray(6){-99}
+        assertEquals(-1,NativeApp.rankFacets(intArrayOf(0),intArrayOf(2),1,-1,result))
+        assertArrayEquals(IntArray(6){-99},result)
+    }
+
+    @Test fun nativeFrameSchedulePreservesOldTimingWithoutOverflow() {
+        if (java.lang.Boolean.getBoolean("n2k02.native.required")) assertTrue(NativeApp.AVAILABLE)
+        assumeTrue(NativeApp.AVAILABLE)
+        for(duration in listOf(-100L,0L,1L,7999L,8000L,8001L,60000L,Long.MAX_VALUE/1000)) {
+            assertArrayEquals(VideoTagPolicy.sampleTimesUs(duration,false),VideoTagPolicy.sampleTimesUs(duration))
+        }
+        assertNull(NativeApp.sampleTimes(Long.MAX_VALUE/1000+1))
+        assertNull(VideoTagPolicy.sampleTimesUs(Long.MAX_VALUE/1000+1,false))
+    }
+
 }

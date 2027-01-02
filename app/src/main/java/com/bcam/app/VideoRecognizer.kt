@@ -98,11 +98,12 @@ internal class VideoRecognizer(context: Context) : AutoCloseable {
             if (video.file != null) source.setDataSource(video.file.absolutePath) else source.setDataSource(context, video.uri)
             val duration = source.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null
             batch.reset()
-            for (at in VideoTagPolicy.moments(duration)) {
+            val sampling = VideoTagPolicy.sampleTimesUs(duration) ?: return null
+            for (at in sampling) {
                 if (stop()) return null
                 val option = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                val picture = if (Build.VERSION.SDK_INT >= 27) source.getScaledFrameAtTime(at * 1000, option, 640, 640)
-                    else source.getFrameAtTime(at * 1000, option)
+                val picture = if (Build.VERSION.SDK_INT >= 27) source.getScaledFrameAtTime(at, option, 640, 640)
+                    else source.getFrameAtTime(at, option)
                 if (picture != null) {
                     try {
                         val brightness = sample(picture)
